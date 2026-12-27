@@ -691,12 +691,12 @@ void app_wake(void) {
 
 /* Destructive: the caller (Home's "Forget this console") confirms in ui/dialog first. Forgetting drops the
  * pairing keys and needs a new registration. */
-void app_forget(void) {
+bool app_forget(void) {
     const app_host_t *h = app_host(g_selected);
-    if (!h) return;
+    if (!h) return false;
     if (g_conn != CONN_IDLE) {
         log_event(LOG_WARN, "HOST", "Disconnect before forgetting %s", h->name);
-        return;
+        return false;
     }
     char name[64];
     snprintf(name, sizeof(name), "%s", h->name);
@@ -706,14 +706,16 @@ void app_forget(void) {
         a = b;
         b = t;
     }
-    bool ok = a >= 0 && config_host_remove(a);
-    if (b >= 0 && b != a) ok = config_host_remove(b) || ok;
-    if (!ok) return;
-    config_save();
+    if (!config_host(a)) return false; /* the higher index must still name an entry */
+    /* Keep both routes and the selection intact for a retry if the keys would stay on disk. */
+    if (!config_save_without_hosts(a, b)) return false;
+    config_host_remove(a);
+    if (b >= 0 && b != a) config_host_remove(b);
     hosts_sync();
     log_event(LOG_WARN, "HOST", "Forgot %s", name);
     notify(APP_CHANGED_HOSTS);
     notify(APP_CHANGED_HOST);
+    return true;
 }
 
 /* ---------- registration ---------- */

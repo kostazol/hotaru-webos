@@ -475,6 +475,13 @@ static void home_reset(void) {
         pad_btn(0x132);
     pump(400);
 }
+/* A directory at the atomic writer's temporary path blocks writes even when tests run as root. */
+static void block_config_save(bool block) {
+    char tmp[640];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", config_path());
+    if (block) expect(mkdir(tmp, 0700) == 0, "block config writes");
+    else expect(rmdir(tmp) == 0, "restore config writes");
+}
 static int find_host(bool lan, bool psn) {
     for (int i = 0; i < app_host_count(); i++)
         if (app_host(i)->lan == lan && app_host(i)->psn == psn) return i;
@@ -484,6 +491,16 @@ static int count_hosts(bool lan, bool psn) {
     int n = 0;
     for (int i = 0; i < app_host_count(); i++) n += app_host(i)->lan == lan && app_host(i)->psn == psn;
     return n;
+}
+/* From the focused options button, choose Forget and confirm. */
+static void confirm_forget(void) {
+    key(SDLK_RETURN);
+    key(SDLK_DOWN);
+    key(SDLK_RETURN);
+    pump(200);
+    key(SDLK_RIGHT);
+    key(SDLK_RETURN);
+    pump(400);
 }
 
 static int check_clipping(lv_obj_t *o) {
@@ -2878,13 +2895,27 @@ int main(int argc, char **argv) {
     both = find_host(true, true);
     int entries_before = config_host_count(), grouped_before = count_hosts(true, true);
     app_select(both);
-    app_forget();
-    pump(150);
-    expect(both >= 0 && config_host_count() == entries_before - 2 && count_hosts(true, true) == grouped_before - 1,
-           "forgetting a grouped console removes both of its entries");
+    home_reset();
+    key(SDLK_DOWN);
+    key(SDLK_RIGHT);
+    key(SDLK_RIGHT);
+    block_config_save(true);
+    confirm_forget();
+    block_config_save(false);
+    expect(app_selected() == both && config_host_count() == entries_before &&
+               count_hosts(true, true) == grouped_before && !strcmp(home_notice_text(), "Could not forget console"),
+           "a blocked save keeps both routes selected and explains the failed removal");
+    if (config_host_count() == entries_before) confirm_forget();
+    expect(both >= 0 && config_host_count() == entries_before - 2 && count_hosts(true, true) == grouped_before - 1 &&
+               !home_notice_text()[0],
+           "a retry forgets both entries of a grouped console and clears the warning");
+    bool reloaded = config_load();
+    app_init(ui_app_changed);
+    expect(reloaded && config_host_count() == entries_before - 2 && count_hosts(true, true) == grouped_before - 1,
+           "both entries stay gone after reloading the saved file");
 
     /* forgetting every console leaves the empty state: only the Add tile, nothing selected */
-    while (app_host_count()) app_forget();
+    for (int i = app_host_count(); i > 0; i--) app_forget();
     pump(600);
     fails0 = g_fail;
     home_check("home-empty");
@@ -2894,6 +2925,13 @@ int main(int argc, char **argv) {
            "empty host list: only the Add tile, no selection, Connect does nothing");
     config_load();
     expect(config_host_count() == 0, "forgetting is saved");
+    /* The selected entry disappears before the confirmation reaches app_forget(). */
+    config_host_t vanished = { .addr = "192.168.1.61", .is_ps5 = true };
+    config_host_add(&vanished);
+    app_init(ui_app_changed);
+    expect(app_selected() == 0 && config_host_remove(0) && !app_forget(),
+           "a stale route cannot report a successful removal");
+    app_init(ui_app_changed);
     pad_btn(0x131);
     pump(200);
     expect(ui_register_active(), "Cross on the lone Add tile opens Add a console");

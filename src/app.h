@@ -111,7 +111,7 @@ bool app_stream_settings_pending(void);
 void app_restart_stream(void);
 
 void app_wake(void);   /* over the selected host's LAN route */
-void app_forget(void); /* removes the selected console (all its entries) from config */
+bool app_forget(void); /* removes the selected console (all its entries) only if the change is saved */
 
 /* the console asked for the Remote Play login PIN mid-connect: the UI shows a prompt
  * while app_login_pin_pending(); app_login_pin_submit(NULL) cancels */

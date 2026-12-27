@@ -913,7 +913,8 @@ static void open_menu(int kind) {
 
 static void forget_confirmed(void *user) {
     (void)user;
-    app_forget();
+    if (app_forget()) notice_dismiss();
+    else notice_show(true, "Could not forget console", "Hotaru could not save the change. Try again.", NOTICE_ERROR_MS);
 }
 
 static void menu_choose(void) {

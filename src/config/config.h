@@ -105,9 +105,10 @@ typedef struct {
 config_t *config_get(void);
 const char *config_codec_name(video_codec_t codec);
 
-bool config_load(void);        /* defaults, then the file; false if there was no readable file */
-bool config_save(void);        /* atomic write; false (and logged) on any I/O error */
-const char *config_path(void); /* the file config_load()/config_save() use */
+bool config_load(void);                       /* defaults, then the file; false if there was no readable file */
+bool config_save(void);                       /* atomic write; false (and logged) on any I/O error */
+bool config_save_without_hosts(int a, int b); /* omit these entries (-1 for none) without changing memory */
+const char *config_path(void);                /* the file config_load()/config_save() use */
 
 /* registered consoles, in registration order. A host is a duplicate of another
  * when both have a MAC and the MACs match, or (when a MAC is unknown) when they

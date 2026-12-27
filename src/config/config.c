@@ -102,7 +102,7 @@ static void put_hex(FILE *f, const char *key, const uint8_t *b, size_t n) {
 
 static void put_int(FILE *f, const char *key, int v) { fprintf(f, "%s=%d\n", key, v); }
 
-static void write_all(FILE *f) {
+static void write_all(FILE *f, int skip_a, int skip_b) {
     const config_t *c = &g_config;
     fputs("# Hotaru settings, written by the app (format: see src/config/config.h)\n", f);
     put_int(f, "version", FILE_VERSION);
@@ -131,10 +131,11 @@ static void write_all(FILE *f) {
         if (p->expires_at) fprintf(f, "%s=%lld\n", PKEY("expires_at"), p->expires_at);
 #undef PKEY
     }
-    for (int i = 0; i < g_host_count; i++) {
+    for (int i = 0, out = 0; i < g_host_count; i++) {
+        if (i == skip_a || i == skip_b) continue;
         const config_host_t *h = &g_hosts[i];
         char key[48];
-#define KEY(field) (snprintf(key, sizeof(key), "host.%d." field, i), key)
+#define KEY(field) (snprintf(key, sizeof(key), "host.%d." field, out), key)
         put_str(f, KEY("nickname"), h->nickname);
         put_str(f, KEY("addr"), h->addr);
         put_int(f, KEY("is_ps5"), h->is_ps5);
@@ -146,10 +147,13 @@ static void write_all(FILE *f) {
         put_hex(f, KEY("psn_account_id"), h->psn_account_id, sizeof(h->psn_account_id));
         if (h->prefer_psn) put_int(f, KEY("prefer_psn"), 1);
 #undef KEY
+        out++;
     }
 }
 
-bool config_save(void) {
+bool config_save(void) { return config_save_without_hosts(-1, -1); }
+
+bool config_save_without_hosts(int a, int b) {
     resolve_path();
     char tmp[sizeof(g_path) + 8];
     snprintf(tmp, sizeof(tmp), "%s.tmp", g_path);
@@ -160,7 +164,7 @@ bool config_save(void) {
         if (fd >= 0) close(fd);
         return false;
     }
-    write_all(f);
+    write_all(f, a, b);
     bool ok = !ferror(f) && fflush(f) == 0 && fsync(fileno(f)) == 0;
     if (fclose(f) != 0) ok = false;
     if (!ok || rename(tmp, g_path) != 0) {
