@@ -132,7 +132,8 @@ bool app_probe_forced(void);
 /* ---------- registration ---------- */
 
 typedef enum { APP_REG_METHOD_PIN, APP_REG_METHOD_PSN } app_reg_method_t;
-typedef enum { APP_REG_IDLE, APP_REG_RUNNING, APP_REG_SUCCESS, APP_REG_FAILED } app_reg_state_t;
+/* A temporary PIN pairing works now, but writing it to the config file failed. */
+typedef enum { APP_REG_IDLE, APP_REG_RUNNING, APP_REG_SUCCESS, APP_REG_TEMPORARY, APP_REG_FAILED } app_reg_state_t;
 
 /* account: the PSN account to pair the console with, an index into the linked accounts; -1 is refused
  * (a PS5 and a PS4 on 7.0+ need one) */

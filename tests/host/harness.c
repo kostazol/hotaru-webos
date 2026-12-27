@@ -475,6 +475,13 @@ static void home_reset(void) {
         pad_btn(0x132);
     pump(400);
 }
+/* A directory at the atomic writer's temporary path blocks writes even when tests run as root. */
+static void block_config_save(bool block) {
+    char tmp[640];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", config_path());
+    if (block) expect(mkdir(tmp, 0700) == 0, "block config writes");
+    else expect(rmdir(tmp) == 0, "restore config writes");
+}
 static int find_host(bool lan, bool psn) {
     for (int i = 0; i < app_host_count(); i++)
         if (app_host(i)->lan == lan && app_host(i)->psn == psn) return i;
@@ -1896,6 +1903,31 @@ int main(int argc, char **argv) {
     pad_btn(0x132);
     pump(300);
     expect(!ui_register_active() && !lv_obj_has_flag(home_root(), LV_OBJ_FLAG_HIDDEN), "... and closes from there");
+
+    /* A successful PIN exchange can still fail to save. Try the discovered console. */
+    int saved_entries = config_host_count();
+    ui_register_open();
+    pump(400);
+    key(SDLK_RETURN);
+    key(SDLK_RETURN);
+    key(SDLK_RETURN);
+    input_remote_text("12345678");
+    expect(wait_text("12345678"), "the discovered console accepts a PIN");
+    block_config_save(true);
+    key(SDLK_RETURN);
+    pump(3000);
+    expect(ui_register_step() == REG_DONE && app_reg_state() == APP_REG_TEMPORARY &&
+               config_host_count() == saved_entries + 1 && app_host(app_selected()) &&
+               !strcmp(app_host(app_selected())->addr, "192.168.1.240") &&
+               find_visible_part(ui_register_root(), "could not save") != NULL,
+           "a temporary PIN pairing is usable and the ready screen warns that it was not saved");
+    reg_check("add-unsaved");
+    ui_register_close();
+    pump(400);
+    block_config_save(false);
+    expect(config_load() && config_host_count() == saved_entries, "a blocked save leaves the previous file intact");
+    app_init(ui_app_changed);
+    ui_app_changed(APP_CHANGED_HOSTS);
 
     /* the manual PSN account id: bad base64 is rejected, a valid one is stored and used */
     while (config_psn_count()) config_psn_remove(0);

@@ -781,14 +781,20 @@ static void reg_success(const config_host_t *paired) {
         return;
     }
     if (i < 0) i = config_host_count() - 1;
-    config_save();
+    bool saved = config_save();
     hosts_sync();
     g_selected = host_of_entry(i);
     const app_host_t *h = app_host(g_selected);
-    g_reg.state = APP_REG_SUCCESS;
+    g_reg.state = saved ? APP_REG_SUCCESS : APP_REG_TEMPORARY;
     g_reg.progress = 100;
-    snprintf(g_reg.status, sizeof(g_reg.status), "Paired with %s", h->name);
-    log_event(LOG_OK, "REG", "Registered %s (%s)", h->name, h->addr);
+    if (saved) {
+        snprintf(g_reg.status, sizeof(g_reg.status), "Paired with %s", h->name);
+        log_event(LOG_OK, "REG", "Registered %s (%s)", h->name, h->addr);
+    } else {
+        snprintf(g_reg.status, sizeof(g_reg.status),
+                 "Hotaru could not save this pairing. You can play now but may need to pair again next time.");
+        log_event(LOG_WARN, "REG", "%s", g_reg.status);
+    }
     notify(APP_CHANGED_HOSTS);
     notify(APP_CHANGED_HOST);
     notify(APP_CHANGED_REG);
@@ -965,8 +971,7 @@ const char *app_psn_account_status(int account) {
     const config_psn_t *p = config_psn_at(account);
     if (!p || memcmp(p->account_id, g_reg.account_id, sizeof(p->account_id)) != 0) return ""; /* its run only */
     if (g_reg.state == APP_REG_FAILED) return g_reg.error;
-    if (g_reg.state == APP_REG_RUNNING || g_reg.state == APP_REG_SUCCESS) return g_reg.status;
-    return "";
+    return g_reg.state == APP_REG_IDLE ? "" : g_reg.status;
 }
 
 /* consoles (not entries) on Home that are paired with the account: a PIN pairing and its PSN

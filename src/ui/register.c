@@ -74,7 +74,7 @@ static struct {
     /* pairing, signing in */
     lv_obj_t *pair_title, *pair_ring, *pair_pct, *pair_art_box, *link_ring, *link_pct, *link_status;
     /* ready */
-    lv_obj_t *done_title, *done_btn[2], *done_box;
+    lv_obj_t *done_title, *done_text, *done_btn[2], *done_box;
     /* PSN sign-in */
     lv_obj_t *code_ta, *link_btn, *psn_msg;
     /* the consoles found */
@@ -559,7 +559,7 @@ static void build_linking(void) {
 static void build_done(void) {
     lv_obj_t *m = col(REG_DONE);
     R.done_title = title(m, "");
-    text(m, "It is on Home now, next to your other consoles. Remote Play can start right away.");
+    R.done_text = text(m, "");
     space(m, 10);
     lv_obj_t *row = ctl_row(m, 20);
     R.done_btn[0] = ctl_button(row, 430, BTN_H + 8, LV_SYMBOL_PLAY, "Start Remote Play");
@@ -572,6 +572,10 @@ static void done_show(void) {
     const app_host_t *h = app_host(app_selected());
     bool ps5 = h ? h->ps5 : R.ps5;
     lv_label_set_text_fmt(R.done_title, "%s is ready", h ? h->name : "Your console");
+    lv_label_set_text(R.done_text,
+                      app_reg_state() == APP_REG_TEMPORARY
+                          ? app_reg_status()
+                          : "It is on Home now, next to your other consoles. Remote Play can start right away.");
     lv_obj_clean(R.done_box);
     /* the tile, its badge over the top-right corner and its name under it: siblings, so the tile
      * keeps to its own box */
@@ -1167,7 +1171,7 @@ void ui_register_refresh(void) {
         if (s == APP_REG_RUNNING) {
             ctl_ring_set(R.pair_ring, app_reg_progress());
             lv_label_set_text_fmt(R.pair_pct, "%d%%", app_reg_progress());
-        } else if (s == APP_REG_SUCCESS) {
+        } else if (s == APP_REG_SUCCESS || s == APP_REG_TEMPORARY) {
             R.started = false;
             go(REG_DONE, 1);
         } else if (s == APP_REG_FAILED) {
