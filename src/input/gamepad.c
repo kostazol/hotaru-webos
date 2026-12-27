@@ -246,10 +246,11 @@ static const char *btn_name(uint32_t b) {
     return "?";
 }
 
-typedef struct { int value, min, max; } axis_t;
+typedef struct { int value, min, max, raw; } axis_t;
 static int g_pad_fd = -1;
-static axis_t g_lx = { 128, 0, 255 }, g_ly = { 128, 0, 255 }, g_rx = { 128, 0, 255 }, g_ry = { 128, 0, 255 };
-static axis_t g_l2 = { 0, 0, 255 }, g_r2 = { 0, 0, 255 };
+static axis_t g_lx = { 128, 0, 255, 0 }, g_ly = { 128, 0, 255, 0 };
+static axis_t g_rx = { 128, 0, 255, 0 }, g_ry = { 128, 0, 255, 0 };
+static axis_t g_l2 = { 0, 0, 255, 0 }, g_r2 = { 0, 0, 255, 0 };
 
 /* the raw state the session gets (see gamepad_get); the UI's own keys are driven
  * separately, from the same events */
@@ -276,8 +277,9 @@ static int g_ff_id = -1;         /* uploaded FF_RUMBLE effect id, -1 when unavai
 static uint8_t g_rum_l, g_rum_r; /* the magnitudes last applied */
 static bool g_ff_warned;         /* log a failed rumble upload once */
 static int g_hatx, g_haty;
+static bool g_pad_dropped; /* the main evdev node is out of sync until its next SYN_REPORT */
 static uint8_t g_ds3_dpad; /* the DS3's D-pad buttons held (no hat switch: they become hat events) */
-static lv_key_t g_dpad_key;
+static lv_key_t g_dpad_key, g_stick_key;
 static Uint32 g_dpad_next, g_last_tick;
 static char g_pad_path[512], g_pad_name[160];
 static uint16_t g_pad_vendor;
@@ -926,6 +928,7 @@ bool gamepad_try_acquire(void) {
                 axes[i].axis->max = ai.maximum;
                 axes[i].axis->value = (ai.minimum + ai.maximum) / 2;
             }
+            axes[i].axis->raw = code; /* read the same axis again after a queue overrun */
         }
         g_l2.value = g_l2.min; /* a released trigger is at the axis minimum, not the middle */
         g_r2.value = g_r2.min;
@@ -1011,6 +1014,23 @@ bool gamepad_try_acquire(void) {
     return g_pad_fd >= 0;
 }
 
+/* Release only the main node's controls. Separate touchpad and motion nodes have their own queues. */
+static void pad_release(void) {
+    scroll_reset();
+    g_hatx = g_haty = 0;
+    g_ds3_dpad = 0;
+    g_dpad_key = g_stick_key = 0;
+    g_pad.buttons &= g_touch_fd >= 0 ? PAD_BTN_TOUCHPAD : 0;
+    if (g_touch_fd < 0) g_pad.touch_down = false;
+    g_chord.down_at[0] = g_chord.down_at[1] = 0; /* cancel delayed presses, keep hidden buttons until resync */
+    g_lx.value = (g_lx.min + g_lx.max) / 2;
+    g_ly.value = (g_ly.min + g_ly.max) / 2;
+    g_rx.value = (g_rx.min + g_rx.max) / 2;
+    g_ry.value = (g_ry.min + g_ry.max) / 2;
+    g_l2.value = g_l2.min;
+    g_r2.value = g_r2.min;
+}
+
 /* Drop the pad and reset transient input so nothing stays held. With hold=true (a better
  * controller took over), the fd stays grabbed in the held list, its rumble effect is removed
  * because the fd stays open, and the swap stays quiet (no offline error or PAD_OFFLINE state). */
@@ -1026,21 +1046,13 @@ static void gamepad_drop(const char *why, bool hold) {
     touch_close();
     motion_close();
     g_pad_fd = -1; /* the held ones stay held: the next scan takes the best of them as it is */
-    scroll_reset();
-    g_hatx = g_haty = 0;
-    g_ds3_dpad = 0;
-    g_dpad_key = 0;
+    g_pad_dropped = false;
+    pad_release();
+    g_chord.hidden = 0;
     memset(&g_pad, 0, sizeof(g_pad)); /* nothing stays held on the console side either */
-    memset(&g_chord, 0, sizeof(g_chord));
-    g_ff_id = -1; /* removed above when held, or dead with the closed fd */
+    g_ff_id = -1;                     /* removed above when held, or dead with the closed fd */
     g_rum_l = g_rum_r = 0;
     g_can_rumble = g_can_touch = false;
-    g_lx.value = (g_lx.min + g_lx.max) / 2;
-    g_ly.value = (g_ly.min + g_ly.max) / 2;
-    g_rx.value = (g_rx.min + g_rx.max) / 2;
-    g_ry.value = (g_ry.min + g_ry.max) / 2;
-    g_l2.value = g_l2.min;
-    g_r2.value = g_r2.min;
     g_pad_next_scan = SDL_GetTicks() + PAD_RESCAN_MS;
     if (kept) {
         log_msg("gamepad %s parked: %s", g_pad_path, why);
@@ -1074,7 +1086,7 @@ static void dpad_event(int code, int value) {
     if (*axis == value) return;
     *axis = value;
     pad_dpad_bits();
-    if (g_in.streaming) return; /* the D-pad drives the console, not the UI */
+    if (g_in.streaming || g_pad_dropped) return; /* a snapshot is not a new navigation press */
     lv_key_t k = 0;
     if (value)
         k = code == ABS_HAT0X ? (value < 0 ? LV_KEY_LEFT : LV_KEY_RIGHT) : (value < 0 ? LV_KEY_PREV : LV_KEY_NEXT);
@@ -1152,12 +1164,17 @@ void gamepad_streaming(bool on) {
 
 /* keep the raw button bits in step with the evdev stream, whatever the mode */
 static void pad_button_bits(int code, int value) {
+    /* ZL/ZR have no travel: pressed is a full trigger */
+    if (g_layout == LAYOUT_NINTENDO && (code == DS4_L2 || code == DS4_R2) && value != 2) {
+        axis_t *t = code == DS4_L2 ? &g_l2 : &g_r2;
+        t->value = value ? t->max : t->min;
+    }
     for (size_t i = 0; i < g_btn_map_n; i++)
         if (g_btn_map[i].code == code) {
             if (value) g_pad.buttons |= g_btn_map[i].btn;
             else g_pad.buttons &= ~g_btn_map[i].btn;
             g_chord.hidden &= g_pad.buttons;
-            chord_button(g_btn_map[i].btn, value);
+            if (!g_pad_dropped) chord_button(g_btn_map[i].btn, value);
             return;
         }
 }
@@ -1180,7 +1197,6 @@ static void gamepad_button(int code, int value) {
 
 /* Left stick as a second D-pad: the dominant axis past STICK_NAV_ON presses that
  * direction, with the D-pad's auto-repeat; back under STICK_NAV_OFF releases it. */
-static lv_key_t g_stick_key;
 static Uint32 g_stick_next;
 
 static void stick_nav(float x, float y, Uint32 now) {
@@ -1280,6 +1296,38 @@ static void motion_tick(Uint32 now) {
     }
 }
 
+static int pad_axis_value(int raw, int fallback) {
+    struct input_absinfo ai;
+    return ioctl(g_pad_fd, EVIOCGABS(raw), &ai) == 0 && ai.maximum > ai.minimum ? ai.value : fallback;
+}
+
+/* Rebuild levels, without replaying presses to the UI. Missing state stays released. */
+static void pad_resync(void) {
+    uint32_t hidden = g_chord.hidden;
+    axis_t *axes[] = { &g_lx, &g_ly, &g_rx, &g_ry, &g_l2, &g_r2 };
+    for (size_t i = 0; i < sizeof(axes) / sizeof(axes[0]); i++) {
+        axis_t *a = axes[i];
+        if (g_layout == LAYOUT_NINTENDO && (a == &g_l2 || a == &g_r2)) continue; /* buttons */
+        a->value = pad_axis_value(a->raw, a->value);
+    }
+    if (g_layout != LAYOUT_DS3) {
+        g_hatx = pad_axis_value(ABS_HAT0X, 0);
+        g_haty = pad_axis_value(ABS_HAT0Y, 0);
+        pad_dpad_bits();
+    }
+    unsigned char down[(KEY_CNT + 7) / 8] = { 0 };
+    if (ioctl(g_pad_fd, EVIOCGKEY(sizeof(down)), down) >= 0) {
+        for (int raw = BTN_MISC; raw < KEY_CNT; raw++) {
+            if (!GETBIT(down, raw)) continue;
+            if (g_layout == LAYOUT_DS3 && ds3_dpad_button(raw)) ds3_dpad_event(raw, 1);
+            else pad_button_bits(layout_key(raw), 1);
+        }
+    }
+    g_chord.hidden = hidden & g_pad.buttons;
+    uint32_t chord = g_pad.buttons & CHORD_BTNS;
+    if (chord && chord != CHORD_BTNS && !(chord & hidden)) chord_button(chord, 1);
+}
+
 void gamepad_tick(void) {
     Uint32 now = SDL_GetTicks();
     if (g_pad_fd < 0) {
@@ -1340,6 +1388,17 @@ void gamepad_tick(void) {
     struct input_event ev;
     ssize_t n;
     while ((n = read(g_pad_fd, &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
+        if (ev.type == EV_SYN && ev.code == SYN_DROPPED) {
+            pad_release();
+            g_pad_dropped = true;
+        }
+        if (g_pad_dropped) {
+            if (ev.type == EV_SYN && ev.code == SYN_REPORT) {
+                pad_resync();
+                g_pad_dropped = false;
+            }
+            continue;
+        }
         int raw = ev.code;
         /* the DS3's D-pad: four buttons where a hat switch would be (no table knows them) */
         if (ev.type == EV_KEY && g_layout == LAYOUT_DS3 && ds3_dpad_button(raw)) {
@@ -1355,12 +1414,6 @@ void gamepad_tick(void) {
         } else {
             if (ev.type == EV_ABS) ev.code = (uint16_t)layout_abs(ev.code);
             probe_event(ev.type, raw, ev.code, ev.value);
-        }
-        /* ZL/ZR have no travel: pressed is a full trigger */
-        if (ev.type == EV_KEY && g_layout == LAYOUT_NINTENDO && (ev.code == 0x136 || ev.code == 0x137) &&
-            ev.value != 2) {
-            axis_t *t = ev.code == 0x136 ? &g_l2 : &g_r2;
-            t->value = ev.value ? t->max : t->min;
         }
         if (ev.type == EV_KEY) gamepad_button(ev.code, ev.value);
         else if (ev.type == EV_ABS) {

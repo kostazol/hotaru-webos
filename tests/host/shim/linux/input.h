@@ -19,6 +19,7 @@ struct input_absinfo { int32_t value, minimum, maximum, fuzz, flat, resolution; 
 struct input_id { uint16_t bustype, vendor, product, version; };
 #define EV_SYN             0x00
 #define SYN_REPORT         0
+#define SYN_DROPPED        3
 #define EV_KEY             0x01
 #define EV_MSC             0x04
 #define MSC_TIMESTAMP      0x05
@@ -284,6 +285,8 @@ static int shim_ioctl(int fd, unsigned long req, ...) {
             ai->maximum = 1;
             ai->value = 0;
         }
+        if (layout && !strcmp(layout, "linux") && (req == EVIOCGABS(ABS_Z) || req == EVIOCGABS(ABS_RZ)))
+            ai->value = req == EVIOCGABS(ABS_Z) && getenv("SHIM_PAD_L2") ? 200 : 0;
         return 0;
     }
     if (req == 0x6100) { /* the buttons down now: SHIM_PAD_DOWN holds Cross (BTN_SOUTH) */

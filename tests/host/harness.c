@@ -1435,6 +1435,41 @@ int main(int argc, char **argv) {
     pump(60);
     axes = axes && input_pad_get(&p) && p.l2 == 0 && p.r2 == 0 && p.right_x > -300 && p.right_x < 300;
     expect(axes, "standard layout: L2 / R2 on ABS_Z / RZ, the right stick on ABS_RX / RY");
+    /* A lost release, with part of the damaged packet arriving in another tick. */
+    pad_ev(EV_KEY, 0x130, 1); /* Cross */
+    pad_ev(EV_KEY, 0x13a, 1); /* Create, still in the chord delay line */
+    pad_ev(EV_ABS, ABS_HAT0Y, -1);
+    pad_ev(EV_ABS, ABS_X, 0);
+    pad_ev(EV_ABS, ABS_Z, 255);
+    pump(40);
+    bool pressed = input_pad_get(&p) && p.buttons == (PAD_BTN_CROSS | PAD_BTN_DPAD_UP) && p.l2 == 255;
+    pad_ev(EV_SYN, SYN_DROPPED, 0);
+    pad_ev(EV_KEY, 0x131, 1); /* stale Circle */
+    pump(40);
+    bool released = input_pad_get(&p) && !p.buttons && !p.l2;
+    pad_ev(EV_ABS, ABS_RX, 0);
+    pad_ev(EV_SYN, SYN_REPORT, 0);
+    pump(200);
+    expect(pressed && released && input_pad_get(&p) && !p.buttons && !p.l2 && !p.r2 && abs(p.left_x) < 300 &&
+               abs(p.right_x) < 300,
+           "SYN_DROPPED releases stale controls, discards the damaged packet and cancels delayed Create");
+    pad_ev(EV_KEY, 0x130, 1);
+    pump(40);
+    expect(input_pad_get(&p) && p.buttons == PAD_BTN_CROSS, "a new Cross press works after SYN_DROPPED");
+    pad_ev(EV_KEY, 0x130, 0);
+    pump(40);
+    setenv("SHIM_PAD_DOWN", "1", 1);
+    setenv("SHIM_PAD_L2", "1", 1);
+    pad_ev(EV_SYN, SYN_DROPPED, 0);
+    pad_ev(EV_SYN, SYN_REPORT, 0);
+    pump(40);
+    expect(input_pad_get(&p) && p.buttons == PAD_BTN_CROSS && p.l2 == 200,
+           "SYN_DROPPED restores held buttons and axes from the device in the active layout");
+    unsetenv("SHIM_PAD_DOWN");
+    unsetenv("SHIM_PAD_L2");
+    pad_ev(EV_KEY, 0x130, 0);
+    pad_ev(EV_ABS, ABS_Z, 0);
+    pump(40);
     pad_unplug();
     pump(100);
 
