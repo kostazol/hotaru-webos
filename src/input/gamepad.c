@@ -230,12 +230,12 @@ static int layout_abs(int code) {
 
 /* the raw code behind a uhid one, for the ranges read at grab: layout_abs() is not its own inverse
  * for the DS3, whose triggers travel on axes of their own */
-static int layout_raw_abs(int code) {
-    if (g_layout == LAYOUT_DS3) {
+static int layout_raw_abs(layout_t layout, int code) {
+    if (layout == LAYOUT_DS3) {
         if (code == ABS_RX) return DS3_L2_AXIS;
         if (code == ABS_RY) return DS3_R2_AXIS;
     }
-    return layout_abs(code);
+    return layout == LAYOUT_STD || layout == LAYOUT_NINTENDO ? std_abs(code) : code;
 }
 
 static const char *btn_name(uint32_t b) {
@@ -752,11 +752,24 @@ static bool hold_fd(int fd, const char *path) {
     return false;
 }
 
+/* Check the candidate's layout without changing the one in use: hold_others() can see a different pad. */
+static layout_t pad_layout(int fd, const char *name, uint16_t *vendor) {
+    struct input_id id = { 0 };
+    if (ioctl(fd, EVIOCGID, &id) < 0) id.vendor = 0;
+    if (vendor) *vendor = id.vendor;
+    unsigned char keys[(KEY_CNT + 7) / 8] = { 0 };
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 && GETBIT(keys, BTN_THUMBR)) {
+        if (!GETBIT(keys, BTN_Z) && !GETBIT(keys, BTN_C)) return LAYOUT_STD;
+        if (id.vendor == VENDOR_NINTENDO) return LAYOUT_NINTENDO;
+    }
+    return strstr(name, "PLAYSTATION(R)3") ? LAYOUT_DS3 : LAYOUT_UHID;
+}
+
 /* nothing on the controller is held: no button, the D-pad at rest and both sticks near the middle. A
  * grab while webOS has a press from it keeps the release from webOS, which then repeats that key
  * for good, also in its home screen and in other apps after Hotaru closed (Right, on an OLED48C55LA).
  * So a controller is grabbed only once it is idle, and a later scan grabs it then. */
-static bool pad_idle(int fd, const char *path) {
+static bool pad_idle(int fd, const char *path, layout_t layout) {
     unsigned char down[(KEY_CNT + 7) / 8] = { 0 };
     if (ioctl(fd, EVIOCGKEY(sizeof(down)), down) >= 0)
         for (size_t i = 0; i < sizeof(down); i++)
@@ -764,18 +777,18 @@ static bool pad_idle(int fd, const char *path) {
                 log_msg("gamepad %s: a button is down, grabbed once it is released", path);
                 return false;
             }
-    static const int axes[] = { ABS_HAT0X, ABS_HAT0Y, ABS_X, ABS_Y, ABS_RX, ABS_RY };
+    /* A stick at its minimum is fully deflected. Exclude triggers by layout, never by their value. */
+    static const int axes[] = { ABS_HAT0X, ABS_HAT0Y, ABS_X, ABS_Y, DS4_RSTICK_X, DS4_RSTICK_Y };
     for (size_t i = 0; i < sizeof(axes) / sizeof(axes[0]); i++) {
         struct input_absinfo ai;
-        if (ioctl(fd, EVIOCGABS(axes[i]), &ai) != 0 || ai.maximum <= ai.minimum) continue;
-        int mid = (ai.minimum + ai.maximum) / 2, span = ai.maximum - ai.minimum;
-        bool hat = axes[i] == ABS_HAT0X || axes[i] == ABS_HAT0Y;
-        /* a stick past 40% of its half range is a direction to webOS; a trigger on RX/RY (LG uhid) rests
-         * at its minimum, so only a hat and a stick centred in its range count */
-        bool centred_axis = hat || (ai.value - ai.minimum) * 4 > span; /* not a trigger at rest */
-        int off = ai.value > mid ? ai.value - mid : mid - ai.value;
-        if (centred_axis && (hat ? ai.value != 0 : off * 5 > span)) {
-            log_msg("gamepad %s: axis 0x%02x off centre (%d), grabbed once it is back", path, axes[i], ai.value);
+        int code = layout_raw_abs(layout, axes[i]);
+        if (ioctl(fd, EVIOCGABS(code), &ai) != 0 || ai.maximum <= ai.minimum) continue;
+        bool hat = code == ABS_HAT0X || code == ABS_HAT0Y;
+        /* A stick past 40% of its half range is a direction to webOS. */
+        int64_t span = (int64_t)ai.maximum - ai.minimum;
+        int64_t offset = 2 * (int64_t)ai.value - ai.minimum - ai.maximum;
+        if (hat ? ai.value != 0 : llabs(offset) * 5 > span * 2) {
+            log_msg("gamepad %s: axis 0x%02x off centre (%d), grabbed once it is back", path, code, ai.value);
             return false;
         }
     }
@@ -814,7 +827,7 @@ static void hold_others(void) {
             close(fd);
             continue;
         }
-        if (!pad_idle(fd, path)) {
+        if (!pad_idle(fd, path, pad_layout(fd, name, NULL))) {
             g_hold_busy = true;
             close(fd);
             continue;
@@ -885,21 +898,14 @@ bool gamepad_try_acquire(void) {
             close(fd);
             continue;
         }
-        if (!adopted && !pad_idle(fd, path)) { /* the next scan, PAD_RESCAN_MS on, tries again */
+        uint16_t vendor;
+        layout_t layout = pad_layout(fd, name, &vendor);
+        if (!adopted && !pad_idle(fd, path, layout)) { /* the next scan, PAD_RESCAN_MS on, tries again */
             close(fd);
             continue;
         }
-        unsigned char keys[(KEY_CNT + 7) / 8] = { 0 };
-        bool std = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 && GETBIT(keys, BTN_THUMBR) &&
-                   !GETBIT(keys, BTN_Z) && !GETBIT(keys, BTN_C);
-        struct input_id id = { 0 };
-        bool have_id = ioctl(fd, EVIOCGID, &id) >= 0;
-        bool nintendo = have_id && id.vendor == VENDOR_NINTENDO && GETBIT(keys, BTN_THUMBR);
-        g_layout = LAYOUT_UHID;
-        if (std) g_layout = LAYOUT_STD;
-        else if (nintendo) g_layout = LAYOUT_NINTENDO;
-        else if (strstr(name, "PLAYSTATION(R)3")) g_layout = LAYOUT_DS3;
-        g_pad_vendor = have_id ? id.vendor : 0;
+        g_layout = layout;
+        g_pad_vendor = vendor;
         /* One classification for layout, kind, UI title, art and menu chord hint */
         if (strstr(name, "DualSense")) g_pad_kind = PAD_KIND_DUALSENSE;
         else if (strstr(name, "PLAYSTATION(R)3")) g_pad_kind = PAD_KIND_DS3;
@@ -920,7 +926,7 @@ bool gamepad_try_acquire(void) {
                      { DS4_RSTICK_Y, &g_ry }, { ABS_RX, &g_l2 }, { ABS_RY, &g_r2 } };
         for (size_t i = 0; i < sizeof(axes) / sizeof(axes[0]); i++) {
             struct input_absinfo ai;
-            int code = layout_raw_abs(axes[i].code);
+            int code = layout_raw_abs(g_layout, axes[i].code);
             if (ioctl(fd, EVIOCGABS(code), &ai) == 0 && ai.maximum > ai.minimum) {
                 axes[i].axis->min = ai.minimum;
                 axes[i].axis->max = ai.maximum;

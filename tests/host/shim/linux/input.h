@@ -84,6 +84,7 @@ int shim_record_ff_remove(int fd, int id);
 void shim_record_close(int fd);
 bool shim_grabbed(dev_t dev, ino_t ino);
 int shim_ff_count(dev_t dev, ino_t ino);
+extern int shim_axis, shim_value;
 #endif
 
 static int shim_ioctl(int fd, unsigned long req, ...) {
@@ -269,6 +270,13 @@ static int shim_ioctl(int fd, unsigned long req, ...) {
         memset(ai, 0, sizeof(*ai));
         ai->maximum = 255;
         ai->value = 128;
+        int code = (int)req - EVIOCGABS(0);
+        bool std_axes = nintendo || (layout && !strcmp(layout, "linux"));
+        if (code == (std_axes ? ABS_Z : ABS_RX) || code == (std_axes ? ABS_RZ : ABS_RY))
+            ai->value = 0; /* released triggers */
+#ifdef HOTARU_HOST_TESTS
+        if (code == shim_axis) ai->value = shim_value;
+#endif
         if (req == 0x4000 + ABS_MT_POSITION_X || req == 0x4000 + ABS_MT_POSITION_Y) { /* a DS4's touchpad */
             ai->maximum = req == 0x4000 + ABS_MT_POSITION_X ? 1919 : 941;
             ai->value = 0;

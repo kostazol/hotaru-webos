@@ -275,6 +275,19 @@ static void mkpath(const char *path) {
 }
 
 static int g_pad_w = -1, g_pad_r = -1;
+int shim_axis = -1, shim_value;
+/* With the pad offline, try each stick at both ends before letting the normal scan see it at rest. */
+static bool sticks_delay_grab(int rx, int ry) {
+    const int sticks[] = { ABS_X, ABS_Y, rx, ry };
+    bool waited = true;
+    for (size_t i = 0; i < sizeof(sticks) / sizeof(sticks[0]); i++) {
+        shim_axis = sticks[i];
+        for (shim_value = 0; shim_value <= 255; shim_value += 255)
+            if (gamepad_try_acquire()) waited = false;
+    }
+    shim_axis = -1;
+    return waited;
+}
 static char g_node[640];
 static void pad_plug(const char *node) {
     mkpath(g_input_dir);
@@ -1347,6 +1360,7 @@ int main(int argc, char **argv) {
     expect(input_pad_state() == PAD_OFFLINE, "unplug -> offline");
     shot("pad-offline");
     pad_plug("event12");
+    expect(sticks_delay_grab(ABS_Z, ABS_RZ), "uhid: either end of each stick delays the grab");
     pump(1800);
     expect(input_pad_state() == PAD_ONLINE, "replug on a new node -> reconnected");
     pad_unplug();
@@ -1383,6 +1397,7 @@ int main(int argc, char **argv) {
     setenv("SHIM_PAD_NAME", "DualSense Wireless Controller", 1);
     setenv("SHIM_PAD_LAYOUT", "linux", 1);
     pad_plug("event13");
+    expect(sticks_delay_grab(ABS_RX, ABS_RY), "standard layout: either end of each stick delays the grab");
     pump(1800);
     input_set_streaming(true); /* the presses below stay out of Home */
     expect(input_pad_rumbles() && !input_pad_touches(),
