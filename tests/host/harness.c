@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <linux/input.h>
@@ -23,6 +24,7 @@
 
 #include "app.h"
 #include "chiaki/session.h"
+#include "chiaki/socket_drops.h"
 #include "config/config.h"
 #include "input/haptic.h"
 #include "input/input_internal.h"
@@ -594,6 +596,54 @@ static void test_persistence(void) {
     config_load();
 }
 
+static void test_socket_drops(void) {
+    /* No traffic: the socket supplies the real fd and inode, the table is a fixture. */
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    FILE *table = tmpfile();
+    expect(fd >= 0 && table, "a local UDP socket and a synthetic drop table");
+    if (fd < 0 || !table) {
+        if (fd >= 0) close(fd);
+        if (table) fclose(table);
+        return;
+    }
+    session_socket_t stream = session_socket_id(fd);
+    expect(session_socket_drops(stream, NULL) == -1, "an unavailable UDP table is not zero drops");
+#ifdef __linux__
+    expect(stream.inode && !stream.ipv6, "the connected stream owns a socket inode");
+#endif
+    if (stream.inode) {
+        const char *row = "1: 0100007F:2345 00000000:0000 07 0:0 00:0 0 1000 0 ";
+        unsigned long long id = stream.inode;
+        fprintf(table, "%s%llu 2 0000 74\n", row, id + 1);
+        rewind(table);
+        expect(session_socket_drops(stream, table) == -1, "another socket on the same port is ignored");
+        fprintf(table, "%s%llu 2 0000 0\n", row, id);
+        rewind(table);
+        expect(session_socket_drops(stream, table) == 0, "a real zero after the other socket is counted");
+        const char *suffix[] = { "", " -1", " 12x", " 4294967296", " 7 11" };
+        for (size_t i = 0; i < sizeof(suffix) / sizeof(suffix[0]); ++i) {
+            rewind(table);
+            fprintf(table, "%s%llu 2 0000%s\n", row, id, suffix[i]);
+            rewind(table);
+            expect(session_socket_drops(stream, table) == -1, "reject missing, malformed or oversized drop counters");
+        }
+        rewind(table);
+        fprintf(table, "%s%llu 2 0000 4294967295\n", row, id);
+        rewind(table);
+        expect(session_socket_drops(stream, table) == UINT32_MAX, "preserve unsigned 32-bit socket drops");
+        close(fd);
+        rewind(table);
+        expect(session_socket_drops(stream, table) == -1, "a stale socket row after close is ignored");
+        int next = socket(AF_INET, SOCK_DGRAM, 0);
+        bool reused = next >= 0 && (next == fd || dup2(next, fd) == fd);
+        rewind(table);
+        expect(reused && session_socket_drops(stream, table) == -1, "a reused fd cannot revive the old counter");
+        if (next >= 0 && next != fd) close(next);
+        if (reused) close(fd);
+    } else close(fd);
+    fclose(table);
+}
+
 /* MAC is the identity when both are known; the address is a fallback (DHCP reuses addresses) */
 /* tv identity: webOS publishes the model and its release in two flat JSON files; log-only on a TV, so the
  * parsing (and the absent-file path) is what the host can prove */
@@ -604,6 +654,7 @@ static void haptic_frame(uint8_t *buf, int16_t left, int16_t right) {
         memcpy(buf + i * 4, lr, sizeof(lr));
     }
 }
+
 static void test_haptic(void) {
     haptic_acc_t acc;
     haptic_reset(&acc);
@@ -1048,6 +1099,7 @@ int main(int argc, char **argv) {
     if (!v1_settings) {
         test_persistence();
         test_tv_identity();
+        test_socket_drops();
         test_haptic();
         test_host_identity();
         test_psn_account_id();

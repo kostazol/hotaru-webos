@@ -52,6 +52,7 @@
 #include <chiaki/regist.h>
 #include <chiaki/session.h>
 
+#include "socket_drops.h"
 #include "../input/haptic.h"
 #include "../log.h"
 #include "../media/feeder.h"
@@ -250,6 +251,7 @@ static void reg_push(const session_reg_event_t *ev) {
 
 static struct {
     bool connected; /* counting starts at CHIAKI_EVENT_CONNECTED */
+    session_socket_t socket_id;
     uint32_t since_ms;
     unsigned frames, frames_lost, recovered, fec_failures, idr_requests;
     uint64_t bytes;
@@ -450,14 +452,17 @@ static void session_event_cb(ChiakiEvent *event, void *user) {
     (void)user;
     session_event_t ev = { 0 };
     switch (event->type) {
-        case CHIAKI_EVENT_CONNECTED:
+        case CHIAKI_EVENT_CONNECTED: {
             stream_socket_tune(); /* the session thread, before the video starts */
+            session_socket_t stream = session_socket_id(g_session.stream_connection.takion.sock);
             if (g_lock) SDL_LockMutex(g_lock);
+            g_stats.socket_id = stream;
             g_stats.connected = true;
             if (g_lock) SDL_UnlockMutex(g_lock);
             ev.type = SESSION_EV_CONNECTED;
             ev.progress = 100;
             break;
+        }
         case CHIAKI_EVENT_VIDEO_FEC_FAILURE:
             if (g_lock) SDL_LockMutex(g_lock);
             g_stats.fec_failures++;
@@ -819,39 +824,27 @@ void session_stop(void) {
 
 /* the kernel's drop counter for the stream socket (the last column of /proc/net/udp[6]): packets
  * that arrived while its receive buffer was full. -1 where there is no such file (macOS) */
-static long stream_socket_drops(void) {
-    struct sockaddr_storage a;
-    socklen_t len = sizeof(a);
-    if (getsockname(g_session.stream_connection.takion.sock, (struct sockaddr *)&a, &len) != 0) return -1;
-    unsigned port = a.ss_family == AF_INET6 ? ntohs(((struct sockaddr_in6 *)&a)->sin6_port)
-                                            : ntohs(((struct sockaddr_in *)&a)->sin_port);
-    FILE *f = fopen(a.ss_family == AF_INET6 ? "/proc/net/udp6" : "/proc/net/udp", "r");
+static int64_t stream_socket_drops(session_socket_t stream) {
+    if (!stream.inode) return -1;
+    FILE *f = fopen(stream.ipv6 ? "/proc/net/udp6" : "/proc/net/udp", "r");
     if (!f) return -1;
-    char line[512];
-    long drops = -1;
-    while (drops < 0 && fgets(line, sizeof(line), f)) {
-        unsigned lport = 0;
-        if (sscanf(line, " %*d: %*[0-9A-Fa-f]:%x", &lport) != 1 || lport != port) continue;
-        size_t n = strlen(line);
-        while (n && isspace((unsigned char)line[n - 1])) line[--n] = '\0';
-        const char *last = strrchr(line, ' ');
-        if (last) drops = strtol(last + 1, NULL, 10);
-    }
+    int64_t drops = session_socket_drops(stream, f);
     fclose(f);
     return drops;
 }
 
 /* main thread: one line every STATS_MS while streaming */
 static void stats_tick(void) {
-    static long sock_drops_prev = -1; /* the socket's drop counter at the previous line */
+    static int64_t sock_drops_prev = -1; /* the socket's drop counter at the previous line */
     if (!g_session_active || !g_lock) return;
     uint32_t now = SDL_GetTicks();
     SDL_LockMutex(g_lock);
+    session_socket_t stream = g_stats.socket_id;
     if (!g_stats.connected || !g_stats.since_ms) {
         bool start = g_stats.connected;
         if (start) g_stats.since_ms = now ? now : 1;
         SDL_UnlockMutex(g_lock);
-        if (start) sock_drops_prev = stream_socket_drops();
+        if (start) sock_drops_prev = stream_socket_drops(stream);
         return;
     }
     /* the live rate session_stats() hands the menu: a LIVE_MS window over the totals, smoothed */
@@ -894,11 +887,12 @@ static void stats_tick(void) {
     g_stats.since_ms = now;
     SDL_UnlockMutex(g_lock);
 
-    long drops = stream_socket_drops();
+    int64_t drops = stream_socket_drops(stream);
     char sock[64] = "socket drops n/a";
-    if (drops >= 0 && sock_drops_prev >= 0)
-        snprintf(sock, sizeof(sock), "socket drops %ld (total %ld)", drops - sock_drops_prev, drops);
-    else if (drops >= 0) snprintf(sock, sizeof(sock), "socket drops total %ld", drops);
+    if (sock_drops_prev >= 0 && drops >= sock_drops_prev)
+        snprintf(sock, sizeof(sock), "socket drops %u (total %u)", (unsigned)(drops - sock_drops_prev),
+                 (unsigned)drops);
+    else if (drops >= 0) snprintf(sock, sizeof(sock), "socket drops total %u", (unsigned)drops);
     sock_drops_prev = drops;
     feeder_stats_t vs, as;
     feeder_stats(g_video_feed, &vs, true);
