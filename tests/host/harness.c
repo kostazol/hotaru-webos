@@ -1192,6 +1192,14 @@ int main(int argc, char **argv) {
     pump(200);
     expect(home_index() == sel0 && app_selected() == sel0, "the left stick steps like the D-pad");
     pad_ev(EV_ABS, ABS_X, 255);
+    pump(120);
+    setenv("SHIM_PAD_RIGHT", "1", 1);
+    pad_ev(EV_SYN, SYN_DROPPED, 0);
+    pump(40);
+    pad_ev(EV_SYN, SYN_REPORT, 0);
+    pump(120);
+    unsetenv("SHIM_PAD_RIGHT");
+    expect(home_index() == sel0 + 1, "resyncing a held stick does not move Home a second time before repeat");
     pump(800);
     pad_ev(EV_ABS, ABS_X, 128);
     pump(200);
@@ -2862,6 +2870,22 @@ int main(int argc, char **argv) {
     pump(600);
     expect(app_host(pin_host) && app_host(pin_host)->state != HOST_STANDBY,
            "End the session leaves the console on (no rest request)");
+
+    /* Once the stream ends, a lost D-pad report must not stop navigation on Home. */
+    app_select(0);
+    home_reset();
+    pad_ev(EV_ABS, ABS_HAT0X, 1);
+    pump(100);
+    setenv("SHIM_DPAD_RIGHT", "1", 1);
+    pad_ev(EV_SYN, SYN_DROPPED, 0);
+    pad_ev(EV_SYN, SYN_REPORT, 0);
+    pump(160);
+    unsetenv("SHIM_DPAD_RIGHT");
+    expect(home_index() == 1, "resyncing a held D-pad direction does not replay the press");
+    pump(280);
+    pad_ev(EV_ABS, ABS_HAT0X, 0);
+    pump(100);
+    expect(home_index() == 2, "the D-pad resumes repeating after the usual delay");
 
     /* the options menu: Wake up, and Forget behind a confirmation */
     int n_before = app_host_count();

@@ -287,6 +287,8 @@ static int shim_ioctl(int fd, unsigned long req, ...) {
         }
         if (layout && !strcmp(layout, "linux") && (req == EVIOCGABS(ABS_Z) || req == EVIOCGABS(ABS_RZ)))
             ai->value = req == EVIOCGABS(ABS_Z) && getenv("SHIM_PAD_L2") ? 200 : 0;
+        if (req == EVIOCGABS(ABS_X) && getenv("SHIM_PAD_RIGHT")) ai->value = 255;
+        if (req == EVIOCGABS(ABS_HAT0X) && getenv("SHIM_DPAD_RIGHT")) ai->value = 1;
         return 0;
     }
     if (req == 0x6100) { /* the buttons down now: SHIM_PAD_DOWN holds Cross (BTN_SOUTH) */

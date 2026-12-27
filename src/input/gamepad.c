@@ -1086,13 +1086,13 @@ static void dpad_event(int code, int value) {
     if (*axis == value) return;
     *axis = value;
     pad_dpad_bits();
-    if (g_in.streaming || g_pad_dropped) return; /* a snapshot is not a new navigation press */
+    if (g_in.streaming) return;
     lv_key_t k = 0;
     if (value)
         k = code == ABS_HAT0X ? (value < 0 ? LV_KEY_LEFT : LV_KEY_RIGHT) : (value < 0 ? LV_KEY_PREV : LV_KEY_NEXT);
     else if (g_haty) k = g_haty < 0 ? LV_KEY_PREV : LV_KEY_NEXT; /* other axis still held */
     else if (g_hatx) k = g_hatx < 0 ? LV_KEY_LEFT : LV_KEY_RIGHT;
-    if (value) keypad_push(k);
+    if (value && !g_pad_dropped) keypad_push(k); /* a snapshot resumes repeat without a new press */
     g_dpad_key = k;
     g_dpad_next = SDL_GetTicks() + DPAD_REPEAT_DELAY;
 }
@@ -1199,7 +1199,8 @@ static void gamepad_button(int code, int value) {
  * direction, with the D-pad's auto-repeat; back under STICK_NAV_OFF releases it. */
 static Uint32 g_stick_next;
 
-static void stick_nav(float x, float y, Uint32 now) {
+static void stick_nav(Uint32 now, bool snapshot) {
+    float x = stick_axis(&g_lx), y = stick_axis(&g_ly);
     float ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
     lv_key_t k = 0;
     if (ax >= STICK_NAV_ON || ay >= STICK_NAV_ON) {
@@ -1208,10 +1209,10 @@ static void stick_nav(float x, float y, Uint32 now) {
     } else if (g_stick_key && (ax >= STICK_NAV_OFF || ay >= STICK_NAV_OFF)) {
         k = g_stick_key; /* still held in the hysteresis band */
     }
-    if (k != g_stick_key) {
+    if (snapshot || k != g_stick_key) {
         g_stick_key = k;
         if (!k) return;
-        keypad_push(k);
+        if (!snapshot) keypad_push(k); /* a recovered direction can repeat, but is not a new press */
         g_stick_next = now + DPAD_REPEAT_DELAY;
     } else if (k && (Sint32)(now - g_stick_next) >= 0) {
         keypad_push(k);
@@ -1311,9 +1312,8 @@ static void pad_resync(void) {
         a->value = pad_axis_value(a->raw, a->value);
     }
     if (g_layout != LAYOUT_DS3) {
-        g_hatx = pad_axis_value(ABS_HAT0X, 0);
-        g_haty = pad_axis_value(ABS_HAT0Y, 0);
-        pad_dpad_bits();
+        dpad_event(ABS_HAT0X, pad_axis_value(ABS_HAT0X, 0));
+        dpad_event(ABS_HAT0Y, pad_axis_value(ABS_HAT0Y, 0));
     }
     unsigned char down[(KEY_CNT + 7) / 8] = { 0 };
     if (ioctl(g_pad_fd, EVIOCGKEY(sizeof(down)), down) >= 0) {
@@ -1326,6 +1326,7 @@ static void pad_resync(void) {
     g_chord.hidden = hidden & g_pad.buttons;
     uint32_t chord = g_pad.buttons & CHORD_BTNS;
     if (chord && chord != CHORD_BTNS && !(chord & hidden)) chord_button(chord, 1);
+    if (!g_in.streaming) stick_nav(SDL_GetTicks(), true);
 }
 
 void gamepad_tick(void) {
@@ -1441,12 +1442,12 @@ void gamepad_tick(void) {
     g_last_tick = now;
     if (dt > 0.1f) dt = 0.1f;
 
-    if (g_dpad_key && now >= g_dpad_next) {
+    if (g_dpad_key && (Sint32)(now - g_dpad_next) >= 0) {
         keypad_push(g_dpad_key);
         g_dpad_next = now + DPAD_REPEAT_MS;
     }
     scroll_tick(stick_axis(&g_rx), stick_axis(&g_ry), dt);
-    stick_nav(stick_axis(&g_lx), stick_axis(&g_ly), now);
+    stick_nav(now, false);
 }
 
 /* ---------- raw state for the session ---------- */
