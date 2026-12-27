@@ -209,8 +209,8 @@ static bool mac_is(const uint8_t *mac, const char *hex) {
     return mac_set(mac) && !strcasecmp(m, hex);
 }
 
-/* the console behind a config entry in the list: its MAC, else its address (an entry paired
- * before the MAC was known); -1 if it does not answer */
+/* Match by MAC when known: the old address may now belong to another console.
+ * Only a pairing without a MAC goes by address and kind. */
 static int found_index(const config_host_t *c, bool *by_mac) {
     for (int i = 0; i < g_disc.n; i++)
         if (mac_is(c->server_mac, g_disc.list[i].host_id)) {
@@ -218,7 +218,7 @@ static int found_index(const config_host_t *c, bool *by_mac) {
             return i;
         }
     *by_mac = false;
-    if (!c->addr[0]) return -1;
+    if (mac_set(c->server_mac) || !c->addr[0]) return -1;
     for (int i = 0; i < g_disc.n; i++)
         if (!strcmp(c->addr, g_disc.list[i].addr) && g_disc.list[i].ps5 == c->is_ps5) return i;
     return -1;

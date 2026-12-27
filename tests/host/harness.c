@@ -2406,6 +2406,20 @@ int main(int argc, char **argv) {
         saved =
             saved || (!strcmp(config_host(i)->nickname, "Attic PS5") && !strcmp(config_host(i)->addr, "192.168.1.240"));
     expect(saved, "... and its new address is saved");
+
+    /* Only the Attic PS5 answers at .240. Another pairing remembers its old lease, and a
+     * legacy pairing on another account has no MAC to compare. */
+    int before_reuse = app_host_count();
+    config_host_t previous = { .addr = "192.168.1.240", .is_ps5 = true, .server_mac = { 2, 0, 0, 0, 2, 0x41 } };
+    config_host_t legacy = { .addr = "192.168.1.240", .is_ps5 = true, .psn_account_id = { 1 } };
+    config_host_add(&previous);
+    config_host_add(&legacy);
+    app_init(ui_app_changed);
+    pump(2600);
+    expect(app_host_count() == before_reuse + 2 && app_host(before_reuse)->state == HOST_OFFLINE &&
+               !app_host(before_reuse)->firmware[0] && app_host(before_reuse + 1)->state == HOST_READY,
+           "a reused address matches a pairing with no MAC but never a conflicting MAC");
+    config_load();
     app_init(ui_app_changed);
     for (int i = app_host_count() - 1; i >= 0; i--) /* the list as it was */
         if (!strcmp(app_host(i)->name, "Attic PS5") || !strcmp(app_host(i)->addr, "192.168.1.97")) {
