@@ -421,6 +421,8 @@ void app_quit(void) {
     disc_set(false);
     session_stop(); /* release the session thread before the logger closes */
     session_reg_stop();
+    input_rumble(0, 0); /* main.c exits without letting the pad go: free the motors and the triggers here */
+    input_triggers_off();
     g_running = false;
 }
 
@@ -601,6 +603,8 @@ static void wake_tick(void) {
 static void conn_close(void) {
     session_stop();
     input_rumble(0, 0); /* stop the motor if it was running */
+    input_triggers_off();
+    input_triggers_power(TRIG_POWER_STRONG); /* the next session's console says again if it is not Strong */
     g_login_pin = false;
     set_conn(CONN_IDLE);
 }
@@ -647,6 +651,8 @@ void app_restart_stream(void) {
               s->fps, s->bitrate_kbps / 1000, (s->bitrate_kbps % 1000) / 100);
     session_stop();
     input_rumble(0, 0);
+    input_triggers_off();
+    input_triggers_power(TRIG_POWER_STRONG);
     g_login_pin = false;
     if (app_host(g_conn_host)) g_selected = g_conn_host;
     g_restart_tries = RESTART_TRIES;
@@ -1137,6 +1143,11 @@ static void session_ev(const session_event_t *ev) {
         case SESSION_EV_RUMBLE:
             if (config_get()->input.rumble) input_rumble(ev->rumble_left, ev->rumble_right);
             break;
+        case SESSION_EV_TRIGGERS:
+            /* the trigger resistance is a kind of feedback too: the same setting turns it off */
+            if (config_get()->input.rumble) input_triggers(ev->trigger_left, ev->trigger_right);
+            break;
+        case SESSION_EV_TRIGGER_POWER: input_triggers_power((trig_power_t)ev->trigger_power); break;
         case SESSION_EV_QUIT:
             if (g_conn == CONN_CONNECTING && g_restart_tries > 1) {
                 /* a restart the console refused (usually: the old session is still in use) */
@@ -1155,6 +1166,7 @@ static void session_ev(const session_event_t *ev) {
             if (g_conn != CONN_IDLE) {
                 session_stop(); /* the console ended it (or an error): release the backend */
                 input_rumble(0, 0);
+                input_triggers_off();
                 g_login_pin = false;
                 conn_fail(g_conn == CONN_CONNECTING ? "Could not connect" : "The stream ended",
                           ev->reason[0]               ? ev->reason
