@@ -190,7 +190,19 @@ static auto start_scripted(play::testing::ScriptedLink &link) {
     return core;
 }
 
+/* Match Core's queue slots. Defining aligned new is insufficient if the
+ * target's std::allocator still silently uses ordinary malloc. */
+static void check_queue_alignment() {
+    struct alignas(64) Slot { std::byte bytes[64]; };
+    std::allocator<Slot> allocator;
+    constexpr size_t count = 8193;
+    auto *slots = allocator.allocate(count);
+    assert(reinterpret_cast<uintptr_t>(slots) % alignof(Slot) == 0);
+    allocator.deallocate(slots, count);
+}
+
 int main() {
+    check_queue_alignment();
     check_settings();
     ck::platform::DefaultPlatform platform;
     play::testing::ScriptedLink link{ platform.threading(), platform.clock() };

@@ -28,6 +28,10 @@ set(LIBCHIAKING_CURL ON)
 set(OPENSSL_USE_STATIC_LIBS TRUE)
 set(CURL_USE_STATIC_LIBS TRUE)
 if(CMAKE_CROSSCOMPILING)
+    # Zig disables libc++'s aligned allocator on glibc 2.12. We supply the
+    # operators in webos/runtime.cpp. Let *all* C++ sources, including Core's
+    # cache-line-aligned queues, use them via std::allocator.
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-U_LIBCPP_HAS_LIBRARY_ALIGNED_ALLOCATION>")
     set(CHIAKI_LIB_STAGING "" CACHE PATH "Static dependencies from chiaki-lib-build-webos.sh")
     if(NOT EXISTS "${CHIAKI_LIB_STAGING}/lib/libcrypto.a" OR NOT EXISTS "${CHIAKI_LIB_STAGING}/lib/libssl.a")
         message(FATAL_ERROR "The webOS build needs the static OpenSSL archives in CHIAKI_LIB_STAGING")
@@ -73,11 +77,16 @@ if(CMAKE_CROSSCOMPILING)
             "-DLIBRARY=$<TARGET_FILE:hotaru-core>" "-DWEBOS_SYSROOT=${WEBOS_SYSROOT}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/check-webos.cmake"
         VERBATIM)
-else()
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING OR BUILD_TESTING)
     include(CTest)
     if(BUILD_TESTING)
         # The test includes core_bridge.cpp to cover the private conversion helpers.
         add_executable(hotaru-core-test "${hotaru}/tests/core/bridge_test.cpp")
+        if(CMAKE_CROSSCOMPILING)
+            target_sources(hotaru-core-test PRIVATE webos/runtime.cpp)
+        endif()
         target_include_directories(hotaru-core-test PRIVATE "${hotaru}/src")
         target_compile_options(hotaru-core-test PRIVATE -Wall -Wextra -UNDEBUG)
         target_link_libraries(hotaru-core-test PRIVATE libchiaking::chiaki_ng)

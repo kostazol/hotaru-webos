@@ -37,6 +37,7 @@ if [ -f "$lgpl" ]; then
     notices="$notices;$lgpl"
 fi
 cmake -S "$root/cmake/core" -B "$build" -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_TESTING="${BUILD_TESTING:-OFF}" \
     -DCMAKE_C_FLAGS_RELEASE="-O2 -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG" \
     -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=armv7l \
     -DCMAKE_C_COMPILER="$build/bin/zig-cc" -DCMAKE_CXX_COMPILER="$build/bin/zig-c++" \

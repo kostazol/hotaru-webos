@@ -96,6 +96,28 @@ glibc version requirements and shared dependencies against the SDK. Static
 checks do not exercise the TV loader, decoder or playback. Test those on a
 supported TV before distributing a build.
 
+### Optional ARM tests
+
+The allocator used inside Core must align queue slots to 64 bytes.
+Zig disables aligned allocation in libc++ for this glibc target, so the
+cross build enables it for every C++ translation unit and links the
+operators in `webos/runtime.cpp`. The bridge test checks the allocator
+before opening a scripted session.
+
+To run both tests without a console, set `ARMEL_ROOT` to a runnable
+soft-float ARM userspace with `lib/ld-linux.so.3`. The SDK sysroot alone
+may contain link-only libraries. With the webOS inputs above, run
+
+```sh
+BUILD_TESTING=ON bash scripts/chiaki-core-build-webos.sh
+b=${CORE_BUILD_DIR:-"$PWD/out/chiaki-core-webos"}
+qemu-arm -cpu cortex-a7 -L "$ARMEL_ROOT" "$b/hotaru-core-test"
+qemu-arm -cpu cortex-a7 -L "$ARMEL_ROOT" "$b/loader-tests/core-loader-test" \
+    "$b/loader-tests/wrong_abi" "$b/loader-tests/missing_symbol" "$b/staging/lib"
+```
+
+Tests stay in the build directory. Only the player and its notices are staged.
+
 ## Selection and LG checks
 
 Only a build with `HOTARU_CORE_STAGING` tries the module. For an IPv4 LAN

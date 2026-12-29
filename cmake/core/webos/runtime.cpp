@@ -1,7 +1,4 @@
 /* cmake/core/webos/runtime.cpp - fill gaps in the ARM glibc 2.12 and libc++ combination. */
-/* Ask Zig's libc++ for the declarations of the operators provided below. */
-#undef _LIBCPP_HAS_LIBRARY_ALIGNED_ALLOCATION
-#define _LIBCPP_HAS_LIBRARY_ALIGNED_ALLOCATION 1
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
