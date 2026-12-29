@@ -46,6 +46,8 @@
 
 typedef enum { CODEC_H264, CODEC_H265, CODEC_H265_HDR } video_codec_t;
 
+#define SMOOTH_AUTO (-1)
+
 typedef struct {
     video_codec_t codec;
     int width, height; /* 1280x720 or 1920x1080 */
@@ -53,7 +55,7 @@ typedef struct {
     int bitrate_kbps;
     bool hdr;
     bool custom;   /* the Stream panel's Custom mode: show the fine rows, the values are not a preset */
-    int smooth_ms; /* playout buffer that hides Wi-Fi stalls: 0 (off) .. 300; applies live */
+    int smooth_ms; /* SMOOTH_AUTO, 0 (off) or a playout delay limit of 1..300 ms; applies live */
 } stream_settings_t;
 
 typedef struct {

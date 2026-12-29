@@ -21,6 +21,7 @@
 #include "log_view.h"
 #include "logo.h"
 #include "motion.h"
+#include "smooth.h"
 #include "register.h"
 
 #define MAX_ROWS   5
@@ -51,9 +52,8 @@ typedef struct {
 
 static const char *const g_names[SET__N] = { "Stream", "Controller", "PSN account", "Log", "About" };
 static const uint32_t g_tints[SET__N] = { 0x1d4f9c, 0x58308f, 0x0e6b78, 0x334055, 0x27406a };
-static const int g_smooth_ms[] = { 0, 100, 150, 200 };
 static const char *const g_codec_opts[] = { "H.264", "H.265", "HDR" };
-static const char *const g_smooth_opts[] = { "Off", "100 ms", "150 ms", "200 ms" };
+static const char *const g_smooth_opts[SMOOTH_COUNT] = { "Off", "100 ms", "150 ms", "200 ms", "Auto" };
 
 /* The curated choices, as the official Remote Play clients have: one row picks the picture and
  * the bandwidth together. Balanced is the app's default and the official app's default rate.
@@ -96,13 +96,6 @@ uint32_t home_settings_tint(int panel) { return panel >= 0 && panel < SET__N ? g
 lv_obj_t *home_settings_log(void) { return g.shown == SET_LOG ? g.log : NULL; }
 
 /* ---------- stream settings <-> controls ---------- */
-
-static int smooth_index(int ms) {
-    int best = 0;
-    for (int i = 1; i < (int)(sizeof(g_smooth_ms) / sizeof(g_smooth_ms[0])); i++)
-        if (ms >= g_smooth_ms[i]) best = i;
-    return best;
-}
 
 /* "HDR" is the H.265 HDR profile; the old separate HDR switch meant the same. The TV is an
  * HDR10 set and the PS5 sends HDR10, so it stays a first-class choice; a PS4 streams H.264/SDR
@@ -254,8 +247,8 @@ static void build_stream(void) {
     r->kind = ROW_METER;
     ctl_meter_create(&r->meter, r->row, 300, 2, 50, s->bitrate_kbps / 1000, "%d Mbps");
     lv_obj_align(r->meter.box, LV_ALIGN_RIGHT_MID, -36, 0);
-    row_seg(add_row(SET_STREAM, "Smooth playback", "Hides Wi-Fi stalls, adds this much delay"), g_smooth_opts, 4,
-            smooth_index(s->smooth_ms), 130);
+    row_seg(add_row(SET_STREAM, "Smooth playback", "Auto adjusts the delay up to 200 ms"), g_smooth_opts, SMOOTH_COUNT,
+            smooth_index(s->smooth_ms), 112);
     stream_controls_refresh();
 
     lv_obj_t *c = summary(SET_STREAM, "WHAT THE CONSOLE SENDS");

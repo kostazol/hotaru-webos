@@ -288,8 +288,9 @@ static void video_feed_cb(int tag, uint8_t *data, size_t len, uint32_t pushed_ms
     (void)tag;
     (void)user;
     int smooth = config_get()->stream.smooth_ms;
-    if (smooth > 0) {
-        double due = pacer_schedule(&g_vpace, pushed_ms, g_frame_ms, smooth);
+    if (smooth != 0) {
+        double due = smooth == SMOOTH_AUTO ? pacer_auto(&g_vpace, pushed_ms, g_frame_ms)
+                                           : pacer_schedule(&g_vpace, pushed_ms, g_frame_ms, smooth);
         SDL_AtomicSet(&g_av_delay_ms, (int)g_vpace.delay_ms);
         int32_t wait = (int32_t)(due - (double)SDL_GetTicks());
         if (wait > 0) SDL_Delay((Uint32)wait);
@@ -318,7 +319,7 @@ static void video_feed_cb(int tag, uint8_t *data, size_t len, uint32_t pushed_ms
 static bool audio_pace(void) {
     int delay = SDL_AtomicGet(&g_av_delay_ms) - NDL_AUDIO_HELD_MS;
     unsigned want = delay > 0 ? (unsigned)(delay / AUDIO_PACKET_MS) : 0;
-    if (config_get()->stream.smooth_ms <= 0 || !want) {
+    if (!config_get()->stream.smooth_ms || !want) {
         g_audio_refill = true;
         return true;
     }
@@ -912,7 +913,10 @@ static void stats_tick(void) {
             gap, push, vbuf, abuf, vs.depth_max, feeder_slots(g_video_feed), as.depth_max, feeder_slots(g_audio_feed),
             vs.dropped, as.dropped);
     int smooth = config_get()->stream.smooth_ms;
-    if (smooth > 0)
+    if (smooth == SMOOTH_AUTO)
+        log_msg("stats: smoothing Auto, adding %d ms now, %u late frame(s) so far", SDL_AtomicGet(&g_av_delay_ms),
+                restarts);
+    else if (smooth > 0)
         log_msg("stats: smoothing up to %d ms, adding %d ms now, %u restart(s) so far (a stall longer than the delay)",
                 smooth, SDL_AtomicGet(&g_av_delay_ms), restarts);
 }

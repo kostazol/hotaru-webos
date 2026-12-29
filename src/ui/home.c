@@ -548,7 +548,8 @@ static lv_obj_t *quick_card(int i, const char *title) {
 static void cards_refresh(void) {
     const stream_settings_t *s = &config_get()->stream;
     lv_label_set_text_fmt(g.card_val[CARD_QUALITY], "%dp" BULLET "%d fps", s->height, s->fps);
-    if (s->smooth_ms) lv_label_set_text_fmt(g.card_val[CARD_SMOOTH], "%d ms", s->smooth_ms);
+    if (s->smooth_ms == SMOOTH_AUTO) lv_label_set_text(g.card_val[CARD_SMOOTH], "Auto");
+    else if (s->smooth_ms) lv_label_set_text_fmt(g.card_val[CARD_SMOOTH], "%d ms", s->smooth_ms);
     else lv_label_set_text(g.card_val[CARD_SMOOTH], "Off");
     pad_state_t st = input_pad_state();
     lv_label_set_text(g.card_val[CARD_PAD], st == PAD_ONLINE ? input_pad_title() : "No controller");

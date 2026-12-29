@@ -19,6 +19,10 @@
 #define PACER_MAX_SPEED 0.02    /* the cadence may run this much fast or slow */
 
 typedef struct {
+    /* Auto measures arrivals against the source cadence, not its own variable playout rate. */
+    double target_ms, source_ms, low_ms, high_ms;
+    double last_ms, batch_ms; /* last arrival and predicted backlog at the start of this batch */
+
     double next_ms;    /* play time of the previous frame; 0 = start over */
     double adjust_ms;  /* added to every frame interval (negative = play faster) */
     double win_min;    /* smallest lead in the current window */
@@ -31,5 +35,8 @@ void pacer_reset(pacer_t *p);
 /* the time the frame that arrived at arrival_ms should be shown; interval_ms is the frame
  * period, max_ms the most delay to add (> 0) */
 double pacer_schedule(pacer_t *p, double arrival_ms, double interval_ms, double max_ms);
+
+/* Auto starts at 150 ms, learns the depth of recent bursts and holds no frame longer than 200 ms. */
+double pacer_auto(pacer_t *p, double arrival_ms, double interval_ms);
 
 #endif

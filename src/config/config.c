@@ -304,7 +304,7 @@ static void apply(const char *k, const char *v, config_host_t *hosts, bool *seen
     else if (!strcmp(k, "stream.bitrate_kbps")) get_int(v, 2000, 50000, &s->bitrate_kbps);
     else if (!strcmp(k, "stream.hdr")) get_bool(v, &s->hdr);
     else if (!strcmp(k, "stream.custom")) get_bool(v, &s->custom);
-    else if (!strcmp(k, "stream.smooth_ms")) get_int(v, 0, 300, &s->smooth_ms);
+    else if (!strcmp(k, "stream.smooth_ms")) get_int(v, SMOOTH_AUTO, 300, &s->smooth_ms);
     else if (!strcmp(k, "input.rumble")) get_bool(v, &in->rumble);
     else if (!strcmp(k, "input.touch")) get_bool(v, &in->touchpad);
     else if (!strcmp(k, "session.sleep_on_disconnect")) get_bool(v, &g_config.session.sleep_on_disconnect);

@@ -517,6 +517,8 @@ static void test_persistence(void) {
     char duid[CONFIG_DUID_LEN + 1];
     snprintf(duid, sizeof(duid), "%s", config_device_uid());
     config_t *c = config_get();
+    expect(c->stream.smooth_ms == 0, "Smooth playback defaults to Off");
+    c->stream.smooth_ms = SMOOTH_AUTO;
     c->stream.codec = CODEC_H264;
     c->stream.width = 1280;
     c->stream.height = 720;
@@ -544,8 +546,10 @@ static void test_persistence(void) {
     expect(config_save(), "config_save() writes the file");
 
     c->stream.bitrate_kbps = 5000; /* change memory: what comes back must be the file */
+    c->stream.smooth_ms = 0;
     config_host_remove(0);
     bool loaded = config_load();
+    expect(loaded && c->stream.smooth_ms == SMOOTH_AUTO, "Auto survives saving and loading the config");
     const config_host_t *r = config_host(0);
     const config_psn_t *p = config_psn_at(0);
     expect(loaded && c->stream.codec == CODEC_H264 && c->stream.height == 720 && c->stream.bitrate_kbps == 23000 &&
@@ -802,6 +806,42 @@ static void test_feeder(void) {
     SDL_DestroySemaphore(g_feed_gate);
 }
 
+/* Keep the source clock independent of the requested frame rate. A longer hold releases
+ * its queued frames together, so all of them have the same arrival timestamp. */
+static void test_pacer_auto(void) {
+    for (int fps = 30; fps <= 60; fps += 30) {
+        double period = 1000.0 / fps, prev = 0, worst = 0, shortest = period;
+        bool bounded = true;
+        pacer_t p;
+        pacer_reset(&p);
+        for (int i = 0; i < fps * 90; i++) {
+            double sent = i * 1001.0 / fps;
+            double start = (int)(sent / 500) * 500.0;
+            double until = start + (start == 60000 ? 235 : 115);
+            double arrival = (int)((sent < until ? until : sent) + 0.5);
+            double due = pacer_auto(&p, arrival, period);
+            if (due < arrival || due > arrival + 200 || due < prev) bounded = false;
+            if (i > fps * 40) {
+                if (due - prev > worst) worst = due - prev;
+                if (due - prev < shortest) shortest = due - prev;
+            }
+            prev = due;
+        }
+        expect(bounded, "Auto bounds each frame's wait and keeps deadlines in order");
+        expect(worst < 150 && shortest > period * 0.7,
+               "Auto plays a late batch without refilling or bunching its tail");
+        expect(p.delay_ms > 100 && p.delay_ms < 165, "Auto tracks the recurring stall after a longer one");
+        for (int i = 0; i < fps * 24; i++) pacer_auto(&p, p.last_ms + period, period);
+        expect(p.delay_ms < 50, "Auto releases spare delay when the link clears");
+        double due = p.next_ms;
+        pacer_schedule(&p, p.last_ms + period, period, 150);
+        expect(p.next_ms - due < period * 1.05, "leaving Auto does not refill the manual delay");
+        due = p.next_ms;
+        pacer_auto(&p, p.last_ms + 2 * period, period);
+        expect(p.next_ms - due < period * 1.05, "Auto keeps the current cadence when switched on mid-stream");
+    }
+}
+
 /* media/pacer.c: 60 fps that stalls 115 ms every 500 ms (what the TV's Wi-Fi did) plays out
  * evenly once the delay covers the stall, and the delay shrinks to about the stall */
 static void test_pacer(void) {
@@ -1054,6 +1094,7 @@ int main(int argc, char **argv) {
         test_avatar();
         test_feeder();
         test_pacer();
+        test_pacer_auto();
         test_update_versions();
         /* No demo consoles any more: seed three registered ones (not saved) so the Hosts list, the
          * D-pad focus and the connect test below have something to act on. */
@@ -1228,6 +1269,9 @@ int main(int argc, char **argv) {
     stream_settings_t *st = &config_get()->stream;
     key(SDLK_RIGHT);
     expect(st->smooth_ms == 100, "RIGHT on Smooth playback raises it");
+    for (int i = 0; i < 3; i++) key(SDLK_RIGHT);
+    expect(st->smooth_ms == SMOOTH_AUTO, "Auto follows the existing manual limits in Stream settings");
+    for (int i = 0; i < 3; i++) key(SDLK_LEFT);
     key(SDLK_UP); /* Codec: the fine rows Quality and Bitrate are Custom-only */
     expect(home_item() == 2 && !home_stream_row_visible(1) && !home_stream_row_visible(3),
            "the default preset (Balanced) shows Preset, Codec and Smooth playback only");
@@ -2650,6 +2694,15 @@ int main(int argc, char **argv) {
     fails0 = g_fail;
     overflow_check(lv_scr_act());
     expect(g_fail == fails0, "no overflow on the stream menu");
+    key(SDLK_RIGHT);
+    key(SDLK_RIGHT);
+    int saved_smooth = st->smooth_ms;
+    for (int i = 0; i < 4; i++) pad_btn(0x135);
+    pump(400);
+    expect(st->smooth_ms == SMOOTH_AUTO && strstr(stream_menu_card_value(2), "Auto") && !app_stream_settings_pending(),
+           "Auto applies to the running stream without a restart");
+    for (int i = 0; i < 4 && st->smooth_ms != saved_smooth; i++) pad_btn(0x134);
+    expect(st->smooth_ms == saved_smooth, "the stream menu can restore the manual limit");
     ui_overlay_toggle();
     pump(400);
     expect(!ui_overlay_open() && g_in.streaming, "closing the stream menu gives the pad back to the console");

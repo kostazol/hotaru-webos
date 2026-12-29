@@ -11,6 +11,7 @@
 #include "art.h"
 #include "controls.h"
 #include "motion.h"
+#include "smooth.h"
 #include "ui.h"
 
 #define SHEET_H   404
@@ -23,8 +24,6 @@
 #define BATT_H    10
 
 enum { C_RESUME, C_QUALITY, C_SMOOTH, C_PAD, C_DISCONNECT, C__N };
-
-static const int g_smooth_ms[] = { 0, 100, 150, 200 };
 
 static struct {
     lv_obj_t *sheet, *art_box, *name, *time, *chips, *chip[4], *cards[C__N], *vals[C__N], *note, *pad_art;
@@ -44,13 +43,6 @@ static int quality_index(void) {
     return (s->height >= 1080) * 2 + (s->fps >= 60);
 }
 
-static int smooth_index(void) {
-    int ms = config_get()->stream.smooth_ms, best = 0;
-    for (int i = 1; i < 4; i++)
-        if (ms >= g_smooth_ms[i]) best = i;
-    return best;
-}
-
 static const char *card_value(int i) {
     static char buf[80];
     const config_t *c = config_get();
@@ -64,10 +56,11 @@ static const char *card_value(int i) {
             right = quality_index() < 3;
             break;
         case C_SMOOTH:
-            if (c->stream.smooth_ms) snprintf(v, sizeof(v), "%d ms", c->stream.smooth_ms);
+            if (c->stream.smooth_ms == SMOOTH_AUTO) snprintf(v, sizeof(v), "Auto");
+            else if (c->stream.smooth_ms) snprintf(v, sizeof(v), "%d ms", c->stream.smooth_ms);
             else snprintf(v, sizeof(v), "Off");
-            left = smooth_index() > 0;
-            right = smooth_index() < 3;
+            left = smooth_index(c->stream.smooth_ms) > 0;
+            right = smooth_index(c->stream.smooth_ms) < SMOOTH_COUNT - 1;
             break;
         case C_PAD:
             snprintf(v, sizeof(v), "Rumble %s", c->input.rumble ? "on" : "off");
@@ -221,7 +214,7 @@ static void adjust(int dir) {
         motion_roll_text(g.note, LV_SYMBOL_REFRESH "   The stream restarts with the new quality when the menu closes",
                          1);
     } else if (g.focus == C_SMOOTH) {
-        int cur = smooth_index(), i = LV_CLAMP(0, cur + dir, 3);
+        int cur = smooth_index(s->smooth_ms), i = LV_CLAMP(0, cur + dir, SMOOTH_COUNT - 1);
         if (i == cur) {
             motion_from(g.cards[g.focus], MO_TX, dir * 14, 0, 380, 0, motion_shake);
             return;

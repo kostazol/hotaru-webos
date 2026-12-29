@@ -118,9 +118,11 @@ Settings. The TV remote's arrows, OK and Back do the same.
   **Balanced** (1080p60, 15 Mbps, the default) or **High quality** (1080p60, 30 Mbps). **Custom** adds the fine
   settings, Quality (resolution and frame rate) and Bitrate. The **Codec** row is always there: H.264, H.265, or
   **HDR** on a PS5 (an HDR TV switches to HDR10; a PS4 always sends H.264 without HDR). A webOS 4 TV has no H.265 and
-  no HDR, so there the row offers H.264 alone. **Smooth playback** adds a
-  short delay that hides Wi-Fi hiccups. If the picture stutters, try a lower preset, 100 or 150 ms of Smooth
-  playback, or Custom with a lower bitrate.
+  no HDR, so there the row offers H.264 alone. **Smooth playback** adds delay to hide Wi-Fi hiccups.
+  Choose **Auto** after 200 ms to let the app follow recent stalls. It starts at 150 ms, can hold a frame
+  for up to 200 ms and reduces the delay on a steady connection. You can also pick a lower limit or leave it
+  **Off** for the quickest response. Changes apply while you play. If the picture still stutters, try a lower
+  preset or Custom with a lower bitrate.
 - **Controller**: rumble (turning it on gives a short buzz), whether the touchpad's touches reach the console, and the
   controller in use. A DualSense works for every stick and trigger and every button but Mute. On webOS 6 it cannot
   rumble and only its touchpad click reaches the console; on webOS 11 it rumbles, and its touches, its click and its
