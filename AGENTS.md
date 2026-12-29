@@ -98,7 +98,7 @@ assets/             app icons; devices/ the console and pad art the app loads at
 ## Build Commands
 
 ```bash
-scripts/webos-sdk.sh                 # once: toolchain + ares-cli-rs into ~/webos-sdk (macOS arm64)
+scripts/webos-sdk.sh                 # once: toolchain + ares-cli-rs into ~/webos-sdk (macOS or Linux aarch64)
 scripts/chiaki-lib-build-webos.sh    # once: libchiaki + static deps -> out/chiaki-lib-staging
 ./build.sh                           # dist/com.renjfk.hotaru_<version>_arm.ipk (fetches LVGL on first run)
 tests/host/run.sh                    # host tests (brew install sdl2); exit status = failures
@@ -220,10 +220,10 @@ scripts/tv.sh install && scripts/tv.sh launch --probe && scripts/tv.sh log -f
 
 ## CI/CD
 
-- `ci.yml` (push to `main`, PRs): lint (the `mise.toml` tools), host tests and the simulator on macOS, and the
-  TV build (`actions/build-ipk`)
+- `ci.yml` (push to `main`, PRs): lint (the `mise.toml` tools), host tests and the simulator on Linux, and the
+  TV build (`actions/build-ipk` on `ubuntu-24.04-arm`)
 - `release.yml` (dispatched with a tag whose `release-notes/<tag>.md` is committed, see
-  [RELEASE_PROCESS.md](RELEASE_PROCESS.md)): tags, builds the `.ipk` on a macOS arm64 runner and publishes it with
+  [RELEASE_PROCESS.md](RELEASE_PROCESS.md)): tags, builds the `.ipk` on a Linux arm64 runner and publishes it with
   its checksum and the Homebrew repo manifest, the notes read from the tag
 - `prerelease.yml` / `slash-command.yml`: `/prerelease` on a PR builds and publishes a test `.ipk`
 - Run `mise run lint:workflows` (actionlint) after editing workflows

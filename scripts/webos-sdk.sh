@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# scripts/webos-sdk.sh - install what ./build.sh needs into ~/webos-sdk (macOS on Apple silicon):
-# webosbrew's native toolchain (cross gcc, sysroot with SDL2 and NDL DirectMedia) and ares-cli-rs
-# (ares-package makes the .ipk). Skips what is already there. The release workflow runs it too.
+# scripts/webos-sdk.sh - install what ./build.sh needs into ~/webos-sdk (macOS arm64/x86_64 or
+# Linux aarch64): webosbrew's native toolchain (cross gcc, sysroot with SDL2 and NDL DirectMedia)
+# and ares-cli-rs (ares-package makes the .ipk). Skips what is already there. CI runs it too.
 #
 #   scripts/webos-sdk.sh
 #
@@ -9,12 +9,27 @@
 set -euo pipefail
 
 TOOLCHAIN_TAG="webos-d7ed7ee.6"
-TOOLCHAIN_ASSET="arm-webos-linux-gnueabi_sdk-buildroot_darwin-arm64.tar.bz2"
 ARES_TAG="v0.7.0"
-ARES_NAME="ares-cli-rs-$ARES_TAG-macos-aarch64"
 SDK="${WEBOS_SDK:-$HOME/webos-sdk}"
 
-[ "$(uname -s)-$(uname -m)" = "Darwin-arm64" ] || { echo "error: the toolchain build used here is for macOS arm64" >&2; exit 1; }
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64)
+        TOOLCHAIN_ASSET="arm-webos-linux-gnueabi_sdk-buildroot_darwin-arm64.tar.bz2"
+        ARES_NAME="ares-cli-rs-$ARES_TAG-macos-aarch64"
+        ;;
+    Darwin-x86_64)
+        TOOLCHAIN_ASSET="arm-webos-linux-gnueabi_sdk-buildroot_darwin-x86_64.tar.bz2"
+        ARES_NAME="ares-cli-rs-$ARES_TAG-macos-x86_64"
+        ;;
+    Linux-aarch64)
+        TOOLCHAIN_ASSET="arm-webos-linux-gnueabi_sdk-buildroot_linux-aarch64.tar.bz2"
+        ARES_NAME="ares-cli-rs-$ARES_TAG-linux-aarch64"
+        ;;
+    *)
+        echo "error: no webOS toolchain build for $(uname -s)-$(uname -m)" >&2
+        exit 1
+        ;;
+esac
 mkdir -p "$SDK/bin"
 
 if [ ! -f "$SDK/arm-webos-linux-gnueabi_sdk-buildroot/environment-setup" ]; then
