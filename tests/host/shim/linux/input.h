@@ -261,7 +261,7 @@ static int shim_ioctl(int fd, unsigned long req, ...) {
         return 0;
     }
     if (req == 0x2000) {
-        strcpy(arg, name);
+        snprintf(arg, 160, "%s", name);
         return 0;
     }
     if (req >= 0x4000 && req < 0x4040) {
