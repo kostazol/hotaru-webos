@@ -127,6 +127,9 @@ scripts/chiaki-lib-build-webos.sh    # libchiaki and its static dependencies (on
 
 Without the libchiaki step the app builds with a simulated session backend, which is handy for UI work.
 
+To try LAN streaming with chiaki-ng Core alongside libchiaki, see the
+[optional adapter build and LG test checklist](docs/CORE-BUILD.md). The normal build stays on libchiaki.
+
 ## Contributing
 
 Hotaru is open to contributions and ideas! The most useful ones are trying it on other TVs, consoles and

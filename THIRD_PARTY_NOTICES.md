@@ -23,6 +23,12 @@ this repository they come with their sources (the `chiaki-ng` submodule, the dep
 | [GF-Complete](https://github.com/ceph/gf-complete) | chiaki-ng's submodule | BSD-3-Clause | 2013 James S. Plank, Ethan L. Miller, Kevin M. Greenan and others | `licenses/gf-complete.txt` |
 | [nanopb](https://jpa.kapsi.fi/nanopb/) | 0.4.9.2 | Zlib | 2011 Petteri Aimonen | `licenses/nanopb.txt` |
 
+Builds with the [optional LAN adapter](docs/CORE-BUILD.md) also include
+[chiaki-ng Core](https://github.com/chiaki-ng/chiaki-ng-core) (AGPL-3.0 with the project's
+additional permissions). See `licenses/chiaki-core/chiaki-core.txt` for its terms and bundled
+third-party notices. The adapter's copies of OpenSSL, curl and the compiler runtime have
+their own notices in the same directory (`core-openssl.txt`, `core-curl.txt` and `core-runtime.txt`).
+
 Not part of the package: SDL2 and NDL DirectMedia are the TV's own libraries, linked dynamically.
 
 The console and controller illustrations are original drawings made for this project

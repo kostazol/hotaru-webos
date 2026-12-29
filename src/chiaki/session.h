@@ -3,7 +3,8 @@
  * Two backends implement this API, selected at compile time:
  *   - chiaki/session_real.c (HOTARU_HAVE_LIBCHIAKI, linked by CMakeLists.txt via
  *     CHIAKI_LIB_STAGING): real libchiaki; scripts/chiaki-lib-build-webos.sh is the
- *     proven cross-build recipe. session_available() returns true.
+ *     proven cross-build recipe. session_available() returns true. Builds with
+ *     HOTARU_CORE_STAGING may delegate LAN playback to chiaki-ng Core (docs/CORE-BUILD.md).
  *   - chiaki/session.c (otherwise): a simulation on the main thread (~3 s of progress,
  *     then connected; registration ~2 s) so the simulator and the host tests exercise
  *     the same app-side event mapping. session_available() returns false.

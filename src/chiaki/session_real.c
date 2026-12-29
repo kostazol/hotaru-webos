@@ -24,6 +24,12 @@
 
 #ifdef HOTARU_HAVE_LIBCHIAKI
 
+#ifdef HOTARU_HAVE_CORE
+#include "core_loader.h"
+static const session_core_api_t *g_player;
+static session_core_t *g_core;
+#endif
+
 #include <SDL.h>
 #include <ctype.h>
 #include <stdarg.h>
@@ -221,8 +227,7 @@ static void haptics_clear(void) {
     if (g_lock) SDL_UnlockMutex(g_lock);
 }
 
-static void haptics_frame_cb(uint8_t *buf, size_t size, void *user) {
-    (void)user;
+static void haptics_frame(const uint8_t *buf, size_t size) {
     if (!g_haptic_logged) {
         g_haptic_logged = true;
         log_msg("session: haptics from the console (%zu bytes a frame), played as rumble", size);
@@ -237,6 +242,11 @@ static void haptics_frame_cb(uint8_t *buf, size_t size, void *user) {
         sess_push_locked(&ev);
     }
     if (g_lock) SDL_UnlockMutex(g_lock);
+}
+
+static void haptics_frame_cb(uint8_t *buf, size_t size, void *user) {
+    (void)user;
+    haptics_frame(buf, size);
 }
 
 static void reg_push(const session_reg_event_t *ev) {
@@ -412,8 +422,7 @@ static void stream_socket_tune(void) {
 
 /* ---------- libchiaki callbacks (their threads: queue only) ---------- */
 
-static bool video_sample_cb(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user) {
-    (void)user;
+static bool video_sample(const uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered) {
     uint32_t now = SDL_GetTicks();
     if (g_lock) SDL_LockMutex(g_lock);
     if (g_stats.last_frame_ms && now - g_stats.last_frame_ms > g_stats.gap_max_ms)
@@ -432,6 +441,11 @@ static bool video_sample_cb(uint8_t *buf, size_t buf_size, int32_t frames_lost, 
     }
     /* a full queue refuses the frame; returning false keeps libchiaki from using it as a reference */
     return feeder_push(g_video_feed, 0, buf, buf_size);
+}
+
+static bool video_sample_cb(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user) {
+    (void)user;
+    return video_sample(buf, buf_size, frames_lost, frame_recovered);
 }
 
 static void audio_header_cb(ChiakiAudioHeader *header, void *user) {
@@ -794,10 +808,70 @@ static bool session_start_psn(const config_host_t *host, const stream_settings_t
     return true;
 }
 
+#ifdef HOTARU_HAVE_CORE
+static void core_event(const session_event_t *event) {
+    SDL_LockMutex(g_lock);
+    if (event->type == SESSION_EV_CONNECTED) g_stats.connected = true;
+    sess_push_locked(event);
+    SDL_UnlockMutex(g_lock);
+}
+
+static bool core_format(uint8_t channels, uint8_t bits, uint32_t rate, uint32_t frames) {
+    if (channels != 2 || bits != 16 || rate != 48000 || !frames || frames > 5760) return false;
+    ChiakiAudioHeader header = { .channels = channels, .bits = bits, .rate = rate, .frame_size = frames };
+    return feeder_push(g_audio_feed, AUDIO_HEADER, &header, sizeof(header));
+}
+
+static bool core_audio(const uint8_t *data, size_t size) { return feeder_push(g_audio_feed, AUDIO_FRAME, data, size); }
+
+static bool core_available(const config_host_t *host) {
+    if (!g_lock || !session_core_eligible(host, SDL_getenv("HOTARU_LAN_BACKEND"))) return false;
+    char *dir = SDL_GetBasePath();
+    g_player = session_core_load(dir);
+    SDL_free(dir);
+    if (!g_player) log_event(LOG_WARN, "NET", "Core adapter missing or incompatible, using libchiaki");
+    return g_player != NULL;
+}
+
+/* With all producers joined, discard the previous session's events, including its local leave. */
+static void core_clear_events(void) {
+    SDL_LockMutex(g_lock);
+    g_sess_head = g_sess_tail;
+    SDL_UnlockMutex(g_lock);
+}
+
+static bool session_start_core(const config_host_t *host, const stream_settings_t *stream) {
+    static const session_core_sink_t sink = { core_event, video_sample, core_format, core_audio, haptics_frame };
+    ChiakiConnectInfo profile = { 0 };
+    fill_video_profile(&profile, host, stream);
+    stream_settings_t effective = *stream;
+    effective.codec = (video_codec_t)profile.video_profile.codec;
+    effective.hdr = effective.codec == CODEC_H265_HDR;
+    g_haptic_logged = false;
+    haptics_clear();
+    media_begin(&effective);
+    if (g_audio_feed && g_video_feed) g_core = g_player->start(host, &effective, &sink);
+    if (!g_core) {
+        core_clear_events();
+        media_end();
+        log_event(LOG_ERR, "NET", "Core could not start the LAN session");
+        return false;
+    }
+    g_host = *host;
+    g_host.nickname[sizeof(g_host.nickname) - 1] = '\0';
+    g_session_active = true;
+    log_msg("session: started with chiaki-ng Core (LAN)");
+    return true;
+}
+#endif
+
 bool session_start(const config_host_t *host, const stream_settings_t *stream) {
     lib_init();
     if (g_session_active || g_psn_connect_active || !host || !stream) return false;
     if (host->via_psn && !host->addr[0]) return session_start_psn(host, stream);
+#ifdef HOTARU_HAVE_CORE
+    if (core_available(host)) return session_start_core(host, stream);
+#endif
     return session_start_lan(host, stream);
 }
 
@@ -807,9 +881,18 @@ void session_stop(void) {
         return;
     }
     if (!g_session_active) return;
-    chiaki_session_stop(&g_session);
-    chiaki_session_join(&g_session);
-    chiaki_session_fini(&g_session);
+#ifdef HOTARU_HAVE_CORE
+    if (g_core) {
+        g_player->stop(g_core);
+        g_core = NULL;
+        core_clear_events();
+    } else
+#endif
+    {
+        chiaki_session_stop(&g_session);
+        chiaki_session_join(&g_session);
+        chiaki_session_fini(&g_session);
+    }
     media_end();
     log_msg("session: stopped with %s", g_host.nickname);
     g_session_active = false;
@@ -841,6 +924,13 @@ static long stream_socket_drops(void) {
     return drops;
 }
 
+static long session_socket_drops(void) {
+#ifdef HOTARU_HAVE_CORE
+    if (g_core) return -1; /* Core owns the socket. */
+#endif
+    return stream_socket_drops();
+}
+
 /* main thread: one line every STATS_MS while streaming */
 static void stats_tick(void) {
     static long sock_drops_prev = -1; /* the socket's drop counter at the previous line */
@@ -851,7 +941,7 @@ static void stats_tick(void) {
         bool start = g_stats.connected;
         if (start) g_stats.since_ms = now ? now : 1;
         SDL_UnlockMutex(g_lock);
-        if (start) sock_drops_prev = stream_socket_drops();
+        if (start) sock_drops_prev = session_socket_drops();
         return;
     }
     /* the live rate session_stats() hands the menu: a LIVE_MS window over the totals, smoothed */
@@ -894,7 +984,7 @@ static void stats_tick(void) {
     g_stats.since_ms = now;
     SDL_UnlockMutex(g_lock);
 
-    long drops = stream_socket_drops();
+    long drops = session_socket_drops();
     char sock[64] = "socket drops n/a";
     if (drops >= 0 && sock_drops_prev >= 0)
         snprintf(sock, sizeof(sock), "socket drops %ld (total %ld)", drops - sock_drops_prev, drops);
@@ -904,9 +994,15 @@ static void stats_tick(void) {
     feeder_stats(g_video_feed, &vs, true);
     feeder_stats(g_audio_feed, &as, true);
     double secs = dt / 1000.0;
-    log_msg("stats: %.1f s, %.1f fps, %.1f Mbps, %u frame(s) lost, %u FEC failure(s), %u IDR request(s), "
-            "%u recovered, %s",
-            secs, frames / secs, (double)bytes * 8.0 / secs / 1e6, lost, fec, idr, rec, sock);
+#ifdef HOTARU_HAVE_CORE
+    if (g_core)
+        log_msg("stats: %.1f s, %.1f fps, %.1f Mbps, %u frame(s) lost, %u recovered, FEC/IDR and socket drops n/a",
+                secs, frames / secs, (double)bytes * 8.0 / secs / 1e6, lost, rec);
+    else
+#endif
+        log_msg("stats: %.1f s, %.1f fps, %.1f Mbps, %u frame(s) lost, %u FEC failure(s), %u IDR request(s), "
+                "%u recovered, %s",
+                secs, frames / secs, (double)bytes * 8.0 / secs / 1e6, lost, fec, idr, rec, sock);
     log_msg("stats: frame gap max %u ms, NDL video push max %u ms, NDL render queue max %d, NDL audio max %d ms, "
             "queue max video %u/%u audio %u/%u, queue drops %u/%u",
             gap, push, vbuf, abuf, vs.depth_max, feeder_slots(g_video_feed), as.depth_max, feeder_slots(g_audio_feed),
@@ -965,6 +1061,12 @@ void session_set_pad(const session_pad_t *pad) {
     if (!pad) return;
     g_last_pad = *pad;
     if (!g_session_active) return;
+#ifdef HOTARU_HAVE_CORE
+    if (g_core) {
+        g_player->pad(g_core, pad);
+        return;
+    }
+#endif
     ChiakiControllerState st;
     chiaki_controller_state_set_idle(&st);
     st.buttons = chiaki_buttons(pad->buttons);
@@ -1018,6 +1120,12 @@ bool session_stats(session_stats_t *out) {
 
 void session_set_login_pin(const char *pin) {
     if (!g_session_active || !pin) return;
+#ifdef HOTARU_HAVE_CORE
+    if (g_core) {
+        g_player->pin(g_core, pin);
+        return;
+    }
+#endif
     chiaki_session_set_login_pin(&g_session, (const uint8_t *)pin, strlen(pin));
 }
 
@@ -1044,6 +1152,9 @@ bool session_wakeup(const config_host_t *host) {
 
 bool session_sleep(void) {
     if (!g_session_active) return false;
+#ifdef HOTARU_HAVE_CORE
+    if (g_core) return g_player->sleep(g_core);
+#endif
     ChiakiErrorCode err = chiaki_session_goto_bed(&g_session);
     if (err != CHIAKI_ERR_SUCCESS) {
         log_msg("session: rest request to %s failed: %s", g_host.nickname, chiaki_error_string(err));
